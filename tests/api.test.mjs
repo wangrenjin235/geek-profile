@@ -518,3 +518,140 @@ describe("Pages Functions /api/* integration (real SQLite D1 adapter)", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("Code review regression tests", () => {
+  test("rotating ADMIN_PASSWORD invalidates sessions even when SESSION_SECRET is set", async () => {
+    const env1 = { ADMIN_PASSWORD: "old-password", SESSION_SECRET: "custom-secret-key" };
+    const env2 = { ADMIN_PASSWORD: "new-password", SESSION_SECRET: "custom-secret-key" };
+    const now = 1_700_000_000_000;
+    const token = await createSessionToken(env1, now);
+
+    expect(await verifySessionToken(token, env1, now + 1000)).toBe(true);
+    expect(await verifySessionToken(token, env2, now + 1000)).toBe(false);
+  });
+
+  test("avatarUrl rejects mailto: scheme while allowing http/https/empty", () => {
+    const badAvatar = sampleValidConfig();
+    badAvatar.profile.avatarUrl = "mailto:test@example.com";
+    expect(validateAndNormalizeConfig(badAvatar).ok).toBe(false);
+
+    const goodAvatar = sampleValidConfig();
+    goodAvatar.profile.avatarUrl = "https://example.com/pic.png";
+    expect(validateAndNormalizeConfig(goodAvatar).ok).toBe(true);
+  });
+
+  test("concurrent failed login attempts atomically enforce 5-attempt limit and success resets same IP", async () => {
+    const db = createMockD1();
+    const env = { DB: db, ADMIN_PASSWORD: "correct-password" };
+
+    // 4 failed attempts from IP A, then 1 correct login resets counter
+    for (let i = 0; i < 4; i++) {
+      const r = await callApi("/api/auth/login", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.77" },
+        body: { password: "wrong" },
+        env,
+      });
+      expect(r.status).toBe(401);
+    }
+
+    const okLogin = await callApi("/api/auth/login", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.77" },
+      body: { password: "correct-password" },
+      env,
+    });
+    expect(okLogin.status).toBe(200);
+
+    // After reset, 1 wrong attempt should give 401 (remaining 4), NOT 429
+    const afterReset = await callApi("/api/auth/login", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.77" },
+      body: { password: "wrong" },
+      env,
+    });
+    expect(afterReset.status).toBe(401);
+    expect((await afterReset.json()).remaining).toBe(4);
+
+    // 6 concurrent wrong attempts from IP B must result in at least one 429 and block subsequent attempts
+    const parallel = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        callApi("/api/auth/login", {
+          method: "POST",
+          headers: { "CF-Connecting-IP": "198.51.100.88" },
+          body: { password: "wrong" },
+          env,
+        })
+      )
+    );
+    expect(parallel.some((r) => r.status === 429)).toBe(true);
+  });
+
+  test("malformed/empty/oversized login & profile bodies, 503 missing env, and security headers", async () => {
+    const db = createMockD1();
+    const env = { DB: db, ADMIN_PASSWORD: "pass-123" };
+
+    // Security header on JSON responses
+    const health = await callApi("/api/health", { env });
+    expect(health.headers.get("X-Content-Type-Options")).toBe("nosniff");
+
+    // Missing ADMIN_PASSWORD -> 503
+    const noPass = await callApi("/api/auth/login", {
+      method: "POST",
+      body: { password: "x" },
+      env: { DB: db },
+    });
+    expect(noPass.status).toBe(503);
+
+    // Malformed JSON -> 400
+    const badJson = await callApi("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{bad json",
+      env,
+    });
+    expect(badJson.status).toBe(400);
+
+    // Oversized login body (>8 KB) -> 413
+    const hugeLogin = await callApi("/api/auth/login", {
+      method: "POST",
+      body: { password: "a".repeat(9000) },
+      env,
+    });
+    expect(hugeLogin.status).toBe(413);
+
+    // Login, then verify PUT with missing DB -> 503
+    const login = await callApi("/api/auth/login", {
+      method: "POST",
+      body: { password: "pass-123" },
+      env: { ADMIN_PASSWORD: "pass-123" },
+    });
+    const cookie = (login.headers.get("Set-Cookie") || "").split(";")[0];
+
+    const noDbPut = await callApi("/api/profile", {
+      method: "PUT",
+      headers: { Cookie: cookie },
+      body: sampleValidConfig(),
+      env: { ADMIN_PASSWORD: "pass-123" },
+    });
+    expect(noDbPut.status).toBe(503);
+
+    // Rotated password rejects old cookie on PUT & DELETE with 401
+    const rotatedEnv = { DB: db, ADMIN_PASSWORD: "rotated-pass-456" };
+    const stalePut = await callApi("/api/profile", {
+      method: "PUT",
+      headers: { Cookie: cookie },
+      body: sampleValidConfig(),
+      env: rotatedEnv,
+    });
+    expect(stalePut.status).toBe(401);
+
+    const staleDel = await callApi("/api/profile", {
+      method: "DELETE",
+      headers: { Cookie: cookie },
+      body: {},
+      env: rotatedEnv,
+    });
+    expect(staleDel.status).toBe(401);
+  });
+});

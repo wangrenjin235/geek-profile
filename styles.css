@@ -46,6 +46,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html {
   scroll-behavior: smooth;
 }
@@ -169,6 +173,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
   transition: all 0.16s ease;
 }
 
@@ -1034,6 +1039,8 @@ kbd {
 .btn-sm {
   padding: 5px 10px;
   font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-danger {
@@ -1343,6 +1350,8 @@ select.editor-input option {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--accent);
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .item-controls {
@@ -1485,6 +1494,8 @@ select.editor-input option {
     border: none !important;
     box-shadow: none !important;
     background: #ffffff !important;
+    overflow: visible !important;
+    backdrop-filter: none !important;
   }
 
   .resume-header {

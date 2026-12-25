@@ -55,16 +55,15 @@ export async function timingSafePasswordEquals(provided, expected) {
 }
 
 async function getSigningKey(env) {
-  const secretBase =
-    (typeof env?.SESSION_SECRET === "string" && env.SESSION_SECRET.trim()) ||
-    (typeof env?.ADMIN_PASSWORD === "string" && env.ADMIN_PASSWORD.length > 0
-      ? `${env.ADMIN_PASSWORD}:geek-profile-session-v1`
-      : "");
+  const adminPassword = typeof env?.ADMIN_PASSWORD === "string" ? env.ADMIN_PASSWORD : "";
+  const sessionSecret = typeof env?.SESSION_SECRET === "string" ? env.SESSION_SECRET.trim() : "";
 
-  if (!secretBase) {
+  if (!adminPassword && !sessionSecret) {
     throw new Error("Missing signing secret");
   }
 
+  // Always mix ADMIN_PASSWORD into the derived key so rotating ADMIN_PASSWORD revokes prior sessions.
+  const secretBase = `${sessionSecret}:${adminPassword}:geek-profile-session-v1`;
   const rawKey = await crypto.subtle.digest("SHA-256", encoder.encode(secretBase));
   return crypto.subtle.importKey(
     "raw",

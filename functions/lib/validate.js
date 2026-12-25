@@ -5,13 +5,14 @@ function isPlainObject(val) {
   return Boolean(val) && typeof val === "object" && !Array.isArray(val);
 }
 
-export function isSafeUrl(url) {
+export function isSafeUrl(url, { allowMailto = true } = {}) {
   if (typeof url !== "string") return false;
   const trimmed = url.trim();
   if (!trimmed) return true;
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:";
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") return true;
+    return allowMailto && parsed.protocol === "mailto:";
   } catch {
     return false;
   }
@@ -36,11 +37,12 @@ function readStr(obj, key, { max = 200, fallback = "", required = false } = {}) 
   return { value: trimmed };
 }
 
-function readSafeUrl(obj, key, { max = 1000, fallback = "" } = {}) {
+function readSafeUrl(obj, key, { max = 1000, fallback = "", allowMailto = true } = {}) {
   const r = readStr(obj, key, { max, fallback });
   if (r.error) return r;
-  if (!isSafeUrl(r.value)) {
-    return { error: `链接协议不安全或格式无效（仅支持 http/https/mailto）: ${key}` };
+  if (!isSafeUrl(r.value, { allowMailto })) {
+    const hint = allowMailto ? "http/https/mailto" : "http/https";
+    return { error: `链接协议不安全或格式无效（仅支持 ${hint}）: ${key}` };
   }
   return r;
 }
@@ -97,7 +99,7 @@ export function validateAndNormalizeConfig(input) {
   const pLocation = readStr(profIn, "location", { max: 120, fallback: "" });
   const pStatus = readStr(profIn, "status", { max: 120, fallback: "ONLINE" });
   const pAvatarText = readStr(profIn, "avatarText", { max: 8, fallback: "" });
-  const pAvatarUrl = readSafeUrl(profIn, "avatarUrl");
+  const pAvatarUrl = readSafeUrl(profIn, "avatarUrl", { allowMailto: false });
   const pEmail = readStr(profIn, "email", { max: 160, fallback: "" });
   const pWebsite = readSafeUrl(profIn, "website");
   const pGithub = readSafeUrl(profIn, "github");

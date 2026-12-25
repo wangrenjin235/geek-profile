@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS geek_profile_rate_limits (
   blocked_until INTEGER NOT NULL DEFAULT 0
 )`;
 
+function isMissingTableError(err) {
+  const msg = String(err?.message || err || "").toLowerCase();
+  return msg.includes("no such table");
+}
+
 export async function ensureSchema(db) {
   await db.batch([
     db.prepare(CREATE_CONFIG_TABLE_SQL),
@@ -25,12 +30,23 @@ export async function ensureSchema(db) {
   ]);
 }
 
+async function withSchemaRetry(db, op) {
+  try {
+    return await op();
+  } catch (err) {
+    if (!isMissingTableError(err)) throw err;
+    await ensureSchema(db);
+    return op();
+  }
+}
+
 export async function getStoredProfile(db) {
-  await ensureSchema(db);
-  const row = await db
-    .prepare("SELECT config_json, updated_at FROM geek_profile_config WHERE id = ?")
-    .bind(CONFIG_ROW_ID)
-    .first();
+  const row = await withSchemaRetry(db, () =>
+    db
+      .prepare("SELECT config_json, updated_at FROM geek_profile_config WHERE id = ?")
+      .bind(CONFIG_ROW_ID)
+      .first()
+  );
 
   if (!row || typeof row.config_json !== "string") {
     return null;
@@ -48,38 +64,41 @@ export async function getStoredProfile(db) {
 }
 
 export async function saveStoredProfile(db, data) {
-  await ensureSchema(db);
   const updatedAt = new Date().toISOString();
   const json = JSON.stringify(data);
 
-  await db
-    .prepare(
-      `INSERT INTO geek_profile_config (id, config_json, updated_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         config_json = excluded.config_json,
-         updated_at = excluded.updated_at`
-    )
-    .bind(CONFIG_ROW_ID, json, updatedAt)
-    .run();
+  await withSchemaRetry(db, () =>
+    db
+      .prepare(
+        `INSERT INTO geek_profile_config (id, config_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           config_json = excluded.config_json,
+           updated_at = excluded.updated_at`
+      )
+      .bind(CONFIG_ROW_ID, json, updatedAt)
+      .run()
+  );
 
   return { updatedAt };
 }
 
 export async function deleteStoredProfile(db) {
-  await ensureSchema(db);
-  await db
-    .prepare("DELETE FROM geek_profile_config WHERE id = ?")
-    .bind(CONFIG_ROW_ID)
-    .run();
+  await withSchemaRetry(db, () =>
+    db
+      .prepare("DELETE FROM geek_profile_config WHERE id = ?")
+      .bind(CONFIG_ROW_ID)
+      .run()
+  );
 }
 
 export async function checkRateLimit(db, ipHash, nowSec = Math.floor(Date.now() / 1000)) {
-  await ensureSchema(db);
-  const row = await db
-    .prepare("SELECT attempts, window_start, blocked_until FROM geek_profile_rate_limits WHERE ip_hash = ?")
-    .bind(ipHash)
-    .first();
+  const row = await withSchemaRetry(db, () =>
+    db
+      .prepare("SELECT attempts, window_start, blocked_until FROM geek_profile_rate_limits WHERE ip_hash = ?")
+      .bind(ipHash)
+      .first()
+  );
 
   if (!row) {
     return { allowed: true, retryAfter: 0 };
@@ -93,45 +112,62 @@ export async function checkRateLimit(db, ipHash, nowSec = Math.floor(Date.now() 
 }
 
 export async function recordFailedAttempt(db, ipHash, nowSec = Math.floor(Date.now() / 1000)) {
-  await ensureSchema(db);
-  const row = await db
-    .prepare("SELECT attempts, window_start, blocked_until FROM geek_profile_rate_limits WHERE ip_hash = ?")
-    .bind(ipHash)
-    .first();
+  const row = await withSchemaRetry(db, () =>
+    db
+      .prepare(
+        `INSERT INTO geek_profile_rate_limits (ip_hash, attempts, window_start, blocked_until)
+         VALUES (?, 1, ?, 0)
+         ON CONFLICT(ip_hash) DO UPDATE SET
+           attempts = CASE
+             WHEN (? - geek_profile_rate_limits.window_start) < ? THEN geek_profile_rate_limits.attempts + 1
+             ELSE 1
+           END,
+           window_start = CASE
+             WHEN (? - geek_profile_rate_limits.window_start) < ? THEN geek_profile_rate_limits.window_start
+             ELSE ?
+           END,
+           blocked_until = CASE
+             WHEN (CASE
+               WHEN (? - geek_profile_rate_limits.window_start) < ? THEN geek_profile_rate_limits.attempts + 1
+               ELSE 1
+             END) >= ? THEN ? + ?
+             ELSE 0
+           END
+         RETURNING attempts, blocked_until`
+      )
+      .bind(
+        ipHash,
+        nowSec,
+        nowSec,
+        RATE_LIMIT_WINDOW_SEC,
+        nowSec,
+        RATE_LIMIT_WINDOW_SEC,
+        nowSec,
+        nowSec,
+        RATE_LIMIT_WINDOW_SEC,
+        RATE_LIMIT_MAX_ATTEMPTS,
+        nowSec,
+        RATE_LIMIT_BLOCK_SEC
+      )
+      .first()
+  );
 
-  let attempts = 1;
-  let windowStart = nowSec;
-  if (row && nowSec - row.window_start < RATE_LIMIT_WINDOW_SEC) {
-    attempts = (row.attempts || 0) + 1;
-    windowStart = row.window_start;
-  }
-
-  const blocked = attempts >= RATE_LIMIT_MAX_ATTEMPTS;
-  const blockedUntil = blocked ? nowSec + RATE_LIMIT_BLOCK_SEC : 0;
-
-  await db
-    .prepare(
-      `INSERT INTO geek_profile_rate_limits (ip_hash, attempts, window_start, blocked_until)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(ip_hash) DO UPDATE SET
-         attempts = excluded.attempts,
-         window_start = excluded.window_start,
-         blocked_until = excluded.blocked_until`
-    )
-    .bind(ipHash, attempts, windowStart, blockedUntil)
-    .run();
+  const attempts = Number(row?.attempts || 1);
+  const blockedUntil = Number(row?.blocked_until || 0);
+  const blocked = blockedUntil > nowSec || attempts >= RATE_LIMIT_MAX_ATTEMPTS;
 
   return {
     blocked,
-    retryAfter: blocked ? RATE_LIMIT_BLOCK_SEC : 0,
+    retryAfter: blocked ? Math.max(1, blockedUntil - nowSec || RATE_LIMIT_BLOCK_SEC) : 0,
     remaining: Math.max(0, RATE_LIMIT_MAX_ATTEMPTS - attempts),
   };
 }
 
 export async function clearRateLimit(db, ipHash) {
-  await ensureSchema(db);
-  await db
-    .prepare("DELETE FROM geek_profile_rate_limits WHERE ip_hash = ?")
-    .bind(ipHash)
-    .run();
+  await withSchemaRetry(db, () =>
+    db
+      .prepare("DELETE FROM geek_profile_rate_limits WHERE ip_hash = ?")
+      .bind(ipHash)
+      .run()
+  );
 }

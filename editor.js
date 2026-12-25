@@ -128,6 +128,13 @@
 
   // ---------------- 后端 API 交互 ----------------
   async function checkAuthStatus() {
+    if (typeof App.waitForCloudLoad === "function") {
+      await App.waitForCloudLoad();
+      if (!state.dirty) {
+        state.draft = App.getSavedConfig();
+      }
+    }
+
     if (location.protocol === "file:") {
       state.authChecked = true;
       state.offline = true;
@@ -159,6 +166,8 @@
       state.hasPassword = Boolean(data.hasPassword);
       if (state.authenticated) {
         state.localMode = false;
+        clearInterval(lockoutTimer);
+        state.lockoutUntil = 0;
       }
       render();
     } catch {
@@ -178,7 +187,9 @@
         clearInterval(lockoutTimer);
         state.lockoutUntil = 0;
         state.loginError = "";
-        render();
+        if (!state.authenticated && !state.localMode) {
+          render();
+        }
       } else {
         const errEl = root.querySelector("#loginErrorMsg");
         if (errEl) {
@@ -209,11 +220,13 @@
       state.loggingIn = false;
 
       if (res.ok && data.authenticated) {
+        clearInterval(lockoutTimer);
+        state.lockoutUntil = 0;
         state.authenticated = true;
         state.localMode = false;
         state.loginError = "";
         if (!state.dirty) {
-          state.draft = App.getConfig();
+          state.draft = App.getSavedConfig();
         }
         App.showToast("✓ 密码验证通过，已解锁云端编辑");
         render();
@@ -376,24 +389,153 @@
     App.showToast("✓ 已导出 config.js");
   }
 
+  function isPlainObj(v) {
+    return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+  }
+
+  function normalizeImportedArray(arr, mapItem) {
+    if (!Array.isArray(arr)) return null;
+    const out = [];
+    for (const item of arr) {
+      if (!isPlainObj(item)) return null;
+      out.push(mapItem(item));
+    }
+    return out;
+  }
+
+  function normalizeStrList(arr) {
+    if (!Array.isArray(arr)) return [];
+    return arr.filter((s) => typeof s === "string").map((s) => s.trim()).filter(Boolean);
+  }
+
   function handleImportJsonFile(file) {
     if (!file) return;
+    if (file.size > 256 * 1024) {
+      App.showToast("✕ 文件过大（最大支持 256 KB）");
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result || ""));
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          App.showToast("✕ JSON 文件格式无效");
+        if (!isPlainObj(parsed)) {
+          App.showToast("✕ JSON 根结构必须为对象");
           return;
         }
-        const merged = {
-          ...App.getDefaultConfig(),
-          ...parsed,
-          terminal: { ...App.getDefaultConfig().terminal, ...(parsed.terminal || {}) },
-          profile: { ...App.getDefaultConfig().profile, ...(parsed.profile || {}) },
-          resume: { ...App.getDefaultConfig().resume, ...(parsed.resume || {}) },
+        if (parsed.terminal !== undefined && !isPlainObj(parsed.terminal)) {
+          App.showToast("✕ terminal 字段格式无效");
+          return;
+        }
+        if (parsed.profile !== undefined && !isPlainObj(parsed.profile)) {
+          App.showToast("✕ profile 字段格式无效");
+          return;
+        }
+        if (parsed.resume !== undefined && !isPlainObj(parsed.resume)) {
+          App.showToast("✕ resume 字段格式无效");
+          return;
+        }
+
+        const base = App.getDefaultConfig();
+        const tIn = parsed.terminal || {};
+        const pIn = parsed.profile || {};
+        const rIn = parsed.resume || {};
+
+        const specs = pIn.specs !== undefined
+          ? normalizeImportedArray(pIn.specs, (s) => ({ key: String(s.key ?? ""), value: String(s.value ?? "") }))
+          : base.profile.specs;
+        const socials = parsed.socials !== undefined
+          ? normalizeImportedArray(parsed.socials, (s) => ({
+              label: String(s.label ?? ""),
+              value: String(s.value ?? ""),
+              url: String(s.url ?? ""),
+              copyValue: String(s.copyValue ?? ""),
+              icon: String(s.icon ?? "globe"),
+            }))
+          : base.socials;
+        const services = parsed.services !== undefined
+          ? normalizeImportedArray(parsed.services, (s) => ({
+              name: String(s.name ?? ""),
+              path: String(s.path ?? ""),
+              desc: String(s.desc ?? ""),
+              url: String(s.url ?? ""),
+              tag: String(s.tag ?? ""),
+              status: String(s.status ?? "UP"),
+            }))
+          : base.services;
+        const skills = rIn.skills !== undefined
+          ? normalizeImportedArray(rIn.skills, (g) => ({
+              category: String(g.category ?? ""),
+              items: normalizeStrList(g.items),
+            }))
+          : base.resume.skills;
+        const experience = rIn.experience !== undefined
+          ? normalizeImportedArray(rIn.experience, (e) => ({
+              company: String(e.company ?? ""),
+              role: String(e.role ?? ""),
+              period: String(e.period ?? ""),
+              location: String(e.location ?? ""),
+              highlights: normalizeStrList(e.highlights),
+            }))
+          : base.resume.experience;
+        const projects = rIn.projects !== undefined
+          ? normalizeImportedArray(rIn.projects, (p) => ({
+              name: String(p.name ?? ""),
+              role: String(p.role ?? ""),
+              period: String(p.period ?? ""),
+              tech: normalizeStrList(p.tech),
+              url: String(p.url ?? ""),
+              description: String(p.description ?? ""),
+              highlights: normalizeStrList(p.highlights),
+            }))
+          : base.resume.projects;
+        const education = rIn.education !== undefined
+          ? normalizeImportedArray(rIn.education, (e) => ({
+              school: String(e.school ?? ""),
+              degree: String(e.degree ?? ""),
+              period: String(e.period ?? ""),
+              note: String(e.note ?? ""),
+            }))
+          : base.resume.education;
+
+        if (!specs || !socials || !services || !skills || !experience || !projects || !education) {
+          App.showToast("✕ JSON 中存在非法的列表字段结构");
+          return;
+        }
+
+        state.draft = {
+          terminal: {
+            user: String(tIn.user ?? base.terminal.user),
+            host: String(tIn.host ?? base.terminal.host),
+            defaultTheme: ["emerald", "cyan", "amber"].includes(tIn.defaultTheme)
+              ? tIn.defaultTheme
+              : base.terminal.defaultTheme,
+            welcomeLines: tIn.welcomeLines !== undefined ? normalizeStrList(tIn.welcomeLines) : base.terminal.welcomeLines,
+          },
+          profile: {
+            name: String(pIn.name ?? base.profile.name),
+            handle: String(pIn.handle ?? base.profile.handle),
+            title: String(pIn.title ?? base.profile.title),
+            tagline: String(pIn.tagline ?? base.profile.tagline),
+            location: String(pIn.location ?? base.profile.location),
+            status: String(pIn.status ?? base.profile.status),
+            avatarText: String(pIn.avatarText ?? base.profile.avatarText),
+            avatarUrl: String(pIn.avatarUrl ?? base.profile.avatarUrl),
+            email: String(pIn.email ?? base.profile.email),
+            website: String(pIn.website ?? base.profile.website),
+            github: String(pIn.github ?? base.profile.github),
+            typingPhrases: pIn.typingPhrases !== undefined ? normalizeStrList(pIn.typingPhrases) : base.profile.typingPhrases,
+            specs,
+          },
+          socials,
+          services,
+          resume: {
+            summary: String(rIn.summary ?? base.resume.summary),
+            skills,
+            experience,
+            projects,
+            education,
+          },
         };
-        state.draft = merged;
         state.dirty = true;
         App.showToast("✓ 已导入草稿，请检查后点击「保存到云端 D1」");
         render();
@@ -737,7 +879,7 @@
                   <input class="editor-input" data-path="resume.skills.${i}.category" value="${esc(g.category)}" />
                 </label>
                 <label class="editor-field">
-                  <span>技能项（逗号或换行分隔）</span>
+                  <span>技能项（逗号分隔）</span>
                   <input class="editor-input" data-path="resume.skills.${i}.items" data-format="tags" value="${esc(arrayToTags(g.items))}" placeholder="Java, Spring Boot, Redis" />
                 </label>
               </div>
@@ -1164,6 +1306,13 @@
     } else {
       render();
     }
+  });
+
+  // 离开页面时提醒未保存草稿
+  window.addEventListener("beforeunload", (e) => {
+    if (!state.dirty) return;
+    e.preventDefault();
+    e.returnValue = "";
   });
 
   // 如果初始 URL 就是 #edit，立刻初始化

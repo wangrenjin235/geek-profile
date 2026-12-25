@@ -10,7 +10,9 @@
   let savedConfig = deepClone(DEFAULT_CONFIG);
   let cfg = deepClone(DEFAULT_CONFIG);
   let isPreviewMode = false;
+  let profileRevision = 0;
   let cloudMeta = { source: "default", updatedAt: null };
+  let initialCloudLoadPromise = Promise.resolve();
 
   const cloudLoadedListeners = [];
   const enterEditListeners = [];
@@ -449,6 +451,7 @@
     cfg = normalized;
     isPreviewMode = Boolean(isPreview);
     if (!isPreviewMode) {
+      profileRevision += 1;
       savedConfig = deepClone(normalized);
       window.PROFILE_CONFIG = deepClone(normalized);
     }
@@ -705,6 +708,7 @@
   // ---------------- 启动时异步拉取 Cloudflare D1 配置 ----------------
   async function loadCloudProfile() {
     if (location.protocol === "file:") return;
+    const startRev = profileRevision;
     try {
       const res = await fetch("/api/profile", {
         method: "GET",
@@ -715,6 +719,8 @@
       const contentType = (res.headers.get("content-type") || "").toLowerCase();
       if (!contentType.includes("application/json")) return;
       const body = await res.json();
+      // 防止慢响应覆盖用户已进入预览或已新保存的数据
+      if (isPreviewMode || profileRevision !== startRev) return;
       if (body && body.source === "d1" && body.data) {
         cloudMeta = { source: "d1", updatedAt: body.updatedAt || null };
         applyConfig(body.data, { isPreview: false });
@@ -733,6 +739,7 @@
     getDefaultConfig: () => deepClone(DEFAULT_CONFIG),
     getSavedConfig: () => deepClone(savedConfig),
     getConfig: () => deepClone(cfg),
+    waitForCloudLoad: () => initialCloudLoadPromise,
     applyConfig,
     clearPreview,
     switchView,
@@ -768,10 +775,10 @@
 
   (cfg.terminal.welcomeLines || []).forEach((line) => appendLine(line));
 
+  initialCloudLoadPromise = loadCloudProfile();
+
   const initHash = location.hash;
   if (initHash === "#resume") switchView("resume", false);
   else if (initHash === "#edit") switchView("edit", false);
   else switchView("home", false);
-
-  loadCloudProfile();
 })();
