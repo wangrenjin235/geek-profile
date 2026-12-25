@@ -1,4 +1,5 @@
 import { describe, test, expect } from "bun:test";
+import { Database } from "bun:sqlite";
 import {
   timingSafePasswordEquals,
   createSessionToken,
@@ -14,6 +15,76 @@ import {
   isSafeUrl,
   validateAndNormalizeConfig,
 } from "../functions/lib/validate.js";
+import { onRequest } from "../functions/api/[[path]].js";
+
+function createMockD1() {
+  const sqlite = new Database(":memory:");
+
+  function makeStatement(sql, params = []) {
+    return {
+      sql,
+      params,
+      bind(...nextParams) {
+        return makeStatement(sql, nextParams);
+      },
+      async first() {
+        const stmt = sqlite.query(sql);
+        return stmt.get(...params) ?? null;
+      },
+      async all() {
+        const stmt = sqlite.query(sql);
+        const results = stmt.all(...params);
+        return { results, success: true };
+      },
+      async run() {
+        const stmt = sqlite.query(sql);
+        const info = stmt.run(...params);
+        return { success: true, meta: { changes: info.changes } };
+      },
+    };
+  }
+
+  return {
+    prepare(sql) {
+      return makeStatement(sql);
+    },
+    async batch(statements) {
+      const results = [];
+      for (const s of statements) {
+        results.push(await s.run());
+      }
+      return results;
+    },
+    _sqlite: sqlite,
+  };
+}
+
+function callApi(path, { method = "GET", body, headers = {}, env = {} } = {}) {
+  const url = `https://profile.example.com${path}`;
+  const reqHeaders = new Headers(headers);
+  let rawBody;
+  if (body !== undefined) {
+    if (typeof body === "string") {
+      rawBody = body;
+    } else {
+      rawBody = JSON.stringify(body);
+      if (!reqHeaders.has("Content-Type")) {
+        reqHeaders.set("Content-Type", "application/json");
+      }
+    }
+  }
+  const request = new Request(url, {
+    method,
+    headers: reqHeaders,
+    body: method === "GET" || method === "HEAD" ? undefined : rawBody,
+  });
+  const pathSegments = path.replace(/^\/api\/?/, "").split("/").filter(Boolean);
+  return onRequest({
+    request,
+    env,
+    params: { path: pathSegments },
+  });
+}
 
 function sampleValidConfig() {
   return {
@@ -235,5 +306,215 @@ describe("validate.js", () => {
     expect(res.ok).toBe(true);
     expect(res.data.profile.typingPhrases).toEqual(["Line 1", "Line 2"]);
     expect(res.data.resume.experience[0].highlights).toEqual(["Did X"]);
+  });
+});
+
+describe("Pages Functions /api/* integration (real SQLite D1 adapter)", () => {
+  test("GET /api/health reports binding status without leaking secrets", async () => {
+    const db = createMockD1();
+    const res1 = await callApi("/api/health", {
+      env: { DB: db, ADMIN_PASSWORD: "top-secret-password" },
+    });
+    expect(res1.status).toBe(200);
+    expect(res1.headers.get("Cache-Control")).toBe("no-store");
+    const text1 = await res1.text();
+    expect(text1).not.toContain("top-secret-password");
+    expect(JSON.parse(text1)).toEqual({ ok: true, hasDb: true, hasPassword: true });
+
+    const res2 = await callApi("/api/health", { env: {} });
+    expect(res2.status).toBe(200);
+    expect(await res2.json()).toEqual({ ok: true, hasDb: false, hasPassword: false });
+  });
+
+  test("GET /api/profile falls back to default when D1 is empty or unbound", async () => {
+    const resUnbound = await callApi("/api/profile", { env: {} });
+    expect(resUnbound.status).toBe(200);
+    expect(await resUnbound.json()).toEqual({ source: "default", data: null, updatedAt: null });
+
+    const db = createMockD1();
+    const resEmpty = await callApi("/api/profile", { env: { DB: db } });
+    expect(resEmpty.status).toBe(200);
+    expect(await resEmpty.json()).toEqual({ source: "default", data: null, updatedAt: null });
+  });
+
+  test("login rate-limits after 5 failures and clears limit on success from fresh IP", async () => {
+    const db = createMockD1();
+    const env = { DB: db, ADMIN_PASSWORD: "correct-password" };
+
+    for (let i = 0; i < 4; i++) {
+      const r = await callApi("/api/auth/login", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.10" },
+        body: { password: "wrong" },
+        env,
+      });
+      expect(r.status).toBe(401);
+    }
+
+    // 5th failure triggers lock (429)
+    const fifth = await callApi("/api/auth/login", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.10" },
+      body: { password: "wrong" },
+      env,
+    });
+    expect(fifth.status).toBe(429);
+    const fifthBody = await fifth.json();
+    expect(fifthBody.retryAfter).toBeGreaterThan(0);
+
+    // Even correct password from blocked IP stays 429
+    const blockedCorrect = await callApi("/api/auth/login", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.10" },
+      body: { password: "correct-password" },
+      env,
+    });
+    expect(blockedCorrect.status).toBe(429);
+
+    // Different IP succeeds and receives HttpOnly cookie
+    const ok = await callApi("/api/auth/login", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.20" },
+      body: { password: "correct-password" },
+      env,
+    });
+    expect(ok.status).toBe(200);
+    const setCookie = ok.headers.get("Set-Cookie") || "";
+    expect(setCookie).toContain(`${SESSION_COOKIE_NAME}=`);
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("SameSite=Strict");
+  });
+
+  test("full authenticated PUT -> GET -> DELETE -> GET lifecycle and security rejections", async () => {
+    const db = createMockD1();
+    const env = { DB: db, ADMIN_PASSWORD: "my-admin-pass" };
+
+    // Unauthenticated PUT/DELETE rejected with 401
+    const unauthPut = await callApi("/api/profile", {
+      method: "PUT",
+      body: sampleValidConfig(),
+      env,
+    });
+    expect(unauthPut.status).toBe(401);
+
+    const unauthDel = await callApi("/api/profile", {
+      method: "DELETE",
+      body: {},
+      env,
+    });
+    expect(unauthDel.status).toBe(401);
+
+    // Login
+    const loginRes = await callApi("/api/auth/login", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "203.0.113.5" },
+      body: { password: "my-admin-pass" },
+      env,
+    });
+    expect(loginRes.status).toBe(200);
+    const cookiePair = (loginRes.headers.get("Set-Cookie") || "").split(";")[0];
+
+    // Auth status reflects authenticated
+    const statusRes = await callApi("/api/auth/status", {
+      headers: { Cookie: cookiePair },
+      env,
+    });
+    expect(await statusRes.json()).toEqual({
+      authenticated: true,
+      configured: true,
+      hasDb: true,
+      hasPassword: true,
+    });
+
+    // Cross-origin rejected with 403
+    const crossPut = await callApi("/api/profile", {
+      method: "PUT",
+      headers: { Cookie: cookiePair, Origin: "https://attacker.example" },
+      body: sampleValidConfig(),
+      env,
+    });
+    expect(crossPut.status).toBe(403);
+
+    // Non-JSON Content-Type rejected with 415
+    const badCt = await callApi("/api/profile", {
+      method: "PUT",
+      headers: { Cookie: cookiePair, "Content-Type": "text/plain" },
+      body: "not json",
+      env,
+    });
+    expect(badCt.status).toBe(415);
+
+    // Oversized body (>256 KB) rejected with 413
+    const huge = sampleValidConfig();
+    huge.extra = "x".repeat(270 * 1024);
+    const tooBig = await callApi("/api/profile", {
+      method: "PUT",
+      headers: { Cookie: cookiePair },
+      body: huge,
+      env,
+    });
+    expect(tooBig.status).toBe(413);
+
+    // Unsafe URL rejected with 400
+    const xssCfg = sampleValidConfig();
+    xssCfg.profile.website = "javascript:alert(1)";
+    const badUrl = await callApi("/api/profile", {
+      method: "PUT",
+      headers: { Cookie: cookiePair },
+      body: xssCfg,
+      env,
+    });
+    expect(badUrl.status).toBe(400);
+
+    // Valid PUT saves to D1
+    const updated = sampleValidConfig();
+    updated.profile.name = "更新后的王同学";
+    updated.resume.summary = "全新的云端简历简介";
+    const saveRes = await callApi("/api/profile", {
+      method: "PUT",
+      headers: { Cookie: cookiePair },
+      body: updated,
+      env,
+    });
+    expect(saveRes.status).toBe(200);
+    const savedBody = await saveRes.json();
+    expect(savedBody.ok).toBe(true);
+    expect(savedBody.data.profile.name).toBe("更新后的王同学");
+    expect(typeof savedBody.updatedAt).toBe("string");
+
+    // GET /api/profile returns saved D1 data
+    const getRes = await callApi("/api/profile", { env });
+    expect(getRes.status).toBe(200);
+    const fetched = await getRes.json();
+    expect(fetched.source).toBe("d1");
+    expect(fetched.data.profile.name).toBe("更新后的王同学");
+    expect(fetched.data.resume.summary).toBe("全新的云端简历简介");
+
+    // DELETE /api/profile resets cloud override
+    const delRes = await callApi("/api/profile", {
+      method: "DELETE",
+      headers: { Cookie: cookiePair },
+      body: {},
+      env,
+    });
+    expect(delRes.status).toBe(200);
+
+    const afterDel = await callApi("/api/profile", { env });
+    expect(await afterDel.json()).toEqual({ source: "default", data: null, updatedAt: null });
+
+    // Logout clears cookie
+    const logoutRes = await callApi("/api/auth/logout", {
+      method: "POST",
+      headers: { Cookie: cookiePair },
+      body: {},
+      env,
+    });
+    expect(logoutRes.status).toBe(200);
+    expect(logoutRes.headers.get("Set-Cookie")).toContain("Max-Age=0");
+  });
+
+  test("unknown API route returns 404", async () => {
+    const res = await callApi("/api/unknown-route", { env: {} });
+    expect(res.status).toBe(404);
   });
 });
