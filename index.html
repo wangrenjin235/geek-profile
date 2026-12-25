@@ -34,6 +34,9 @@
         <button class="nav-tab" data-view="resume" id="tabResume" type="button">
           <span class="tab-key">2</span> ./resume <span class="tab-zh">简历</span>
         </button>
+        <button class="nav-tab" data-view="edit" id="tabEdit" type="button">
+          <span class="tab-key">3</span> ./edit <span class="tab-zh">编辑</span>
+        </button>
       </nav>
 
       <div class="chrome-right">
@@ -50,6 +53,18 @@
 
     <!-- 主内容区域 -->
     <main class="terminal-body">
+      <!-- 未保存草稿预览提示条 -->
+      <div class="preview-banner no-print" id="previewBanner" hidden>
+        <div class="preview-banner-text">
+          <span class="pulse-dot"></span>
+          <span>当前正在预览未保存的本地草稿（尚未写入云端 D1）</span>
+        </div>
+        <div class="preview-banner-actions">
+          <button class="btn-primary btn-sm" id="returnToEditBtn" type="button">返回编辑并保存</button>
+          <button class="btn-secondary btn-sm" id="exitPreviewBtn" type="button">退出预览</button>
+        </div>
+      </div>
+
       <!-- ==================== VIEW 1: 名片主页 ==================== -->
       <section class="view-panel active" id="view-home" aria-label="个人名片主页">
         <!-- Hero Neofetch 卡片 -->
@@ -205,19 +220,24 @@
           </section>
         </article>
       </section>
+
+      <!-- ==================== VIEW 3: 个人信息可视化编辑 ==================== -->
+      <section class="view-panel no-print" id="view-edit" aria-label="个人信息可视化编辑">
+        <div id="editorRoot"></div>
+      </section>
     </main>
 
     <!-- 底部状态栏 -->
     <footer class="terminal-footer no-print">
       <div class="footer-left">
         <span class="status-badge">UTF-8</span>
-        <span class="status-badge">CLOUDFLARE EDGE</span>
+        <span class="status-badge" id="footerStorageBadge">STATIC CONFIG</span>
         <span id="footerViewMode">MODE: CARD</span>
       </div>
       <div class="footer-right">
         <span id="footerClock">--:--:--</span>
         <span>·</span>
-        <span>Press <kbd>1</kbd>/<kbd>2</kbd> switch view</span>
+        <span>Press <kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> switch view</span>
       </div>
     </footer>
   </div>
@@ -227,5 +247,6 @@
 
   <script src="./config.js"></script>
   <script src="./app.js"></script>
+  <script src="./editor.js"></script>
 </body>
 </html>
