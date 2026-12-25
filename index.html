@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="emerald">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>wrj@dev — Geek Terminal & Resume</title>
+  <meta name="description" content="极客暗黑终端风个人名片主页与在线简历" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- 背景网格与轻微扫描线（打印时自动隐藏） -->
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-scanlines" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- 顶部终端窗口栏 -->
+    <header class="terminal-chrome no-print">
+      <div class="chrome-left">
+        <div class="window-dots" aria-hidden="true">
+          <span class="dot dot-red"></span>
+          <span class="dot dot-yellow"></span>
+          <span class="dot dot-green"></span>
+        </div>
+        <div class="chrome-title" id="chromeTitle">wrj@dev: ~</div>
+      </div>
+
+      <nav class="chrome-nav" aria-label="视图切换">
+        <button class="nav-tab active" data-view="home" id="tabHome" type="button">
+          <span class="tab-key">1</span> ./home <span class="tab-zh">名片</span>
+        </button>
+        <button class="nav-tab" data-view="resume" id="tabResume" type="button">
+          <span class="tab-key">2</span> ./resume <span class="tab-zh">简历</span>
+        </button>
+      </nav>
+
+      <div class="chrome-right">
+        <button class="icon-btn" id="themeBtn" type="button" title="切换终端配色 (绿/蓝/琥珀)">
+          <span class="theme-dot"></span>
+          <span class="btn-label" id="themeLabel">EMERALD</span>
+        </button>
+        <button class="icon-btn accent-btn" id="printBtn" type="button" title="导出 / 打印 PDF 简历">
+          <span>⎙</span>
+          <span class="btn-label">PDF</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 主内容区域 -->
+    <main class="terminal-body">
+      <!-- ==================== VIEW 1: 名片主页 ==================== -->
+      <section class="view-panel active" id="view-home" aria-label="个人名片主页">
+        <!-- Hero Neofetch 卡片 -->
+        <div class="panel-card hero-card">
+          <div class="cmd-line">
+            <span class="prompt-prefix" data-prompt>wrj@dev:~$</span>
+            <span class="cmd-text">neofetch --profile</span>
+          </div>
+
+          <div class="hero-grid">
+            <div class="hero-left">
+              <div class="avatar-frame" id="avatarFrame">
+                <div class="avatar-monogram" id="avatarMonogram">W</div>
+              </div>
+              <div class="status-pill">
+                <span class="pulse-dot"></span>
+                <span id="profileStatus">ONLINE</span>
+              </div>
+            </div>
+
+            <div class="hero-right">
+              <div class="identity-row">
+                <h1 class="hero-name" id="heroName">王同学</h1>
+                <span class="hero-handle" id="heroHandle">@wangrenjin235</span>
+              </div>
+              <p class="hero-title" id="heroTitle"></p>
+              <div class="typing-line">
+                <span class="typing-caret">&gt;</span>
+                <span id="typingText"></span><span class="cursor-block" aria-hidden="true"></span>
+              </div>
+              <p class="hero-tagline" id="heroTagline"></p>
+
+              <dl class="specs-list" id="specsList"></dl>
+
+              <div class="hero-actions">
+                <button class="btn-primary" id="openResumeBtn" type="button">
+                  <span>$ cat resume.md</span>
+                  <span class="btn-sub">查看完整简历</span>
+                </button>
+                <button class="btn-secondary" id="copyEmailBtn" type="button">
+                  <span>$ copy email</span>
+                </button>
+                <a class="btn-secondary" id="githubLinkBtn" href="#" target="_blank" rel="noopener noreferrer">
+                  <span>$ open github ↗</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 交互式终端 -->
+        <div class="panel-card cli-card">
+          <div class="section-header">
+            <span class="section-tag">INTERACTIVE SHELL</span>
+            <span class="section-hint">按 <kbd>/</kbd> 聚焦 · <kbd>Tab</kbd> 补全 · <kbd>↑</kbd><kbd>↓</kbd> 历史</span>
+          </div>
+
+          <div class="cli-output" id="cliOutput" role="log" aria-live="polite"></div>
+
+          <form class="cli-input-row" id="cliForm" autocomplete="off">
+            <label class="prompt-prefix" for="cliInput" data-prompt>wrj@dev:~$</label>
+            <input
+              id="cliInput"
+              class="cli-input"
+              type="text"
+              placeholder="输入 help / whoami / skills / projects / sites / theme / resume ..."
+              spellcheck="false"
+            />
+          </form>
+
+          <div class="cli-chips" id="cliChips">
+            <button type="button" class="chip" data-cmd="help">help</button>
+            <button type="button" class="chip" data-cmd="whoami">whoami</button>
+            <button type="button" class="chip" data-cmd="skills">skills</button>
+            <button type="button" class="chip" data-cmd="projects">projects</button>
+            <button type="button" class="chip" data-cmd="sites">sites</button>
+            <button type="button" class="chip" data-cmd="resume">resume</button>
+            <button type="button" class="chip" data-cmd="theme">theme</button>
+            <button type="button" class="chip" data-cmd="clear">clear</button>
+          </div>
+        </div>
+
+        <!-- 服务与导航矩阵 -->
+        <div class="panel-card">
+          <div class="section-header">
+            <span class="section-tag">~/SERVICES // 个人站点与工具</span>
+            <span class="section-hint" id="servicesCount">4 ACTIVE</span>
+          </div>
+          <div class="services-grid" id="servicesGrid"></div>
+        </div>
+
+        <!-- 社交与联系方式 -->
+        <div class="panel-card">
+          <div class="section-header">
+            <span class="section-tag">~/CONTACT // 联系方式</span>
+            <span class="section-hint">CLICK TO OPEN OR COPY</span>
+          </div>
+          <div class="socials-grid" id="socialsGrid"></div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 2: 完整在线简历 ==================== -->
+      <section class="view-panel" id="view-resume" aria-label="完整在线简历">
+        <div class="resume-toolbar no-print">
+          <div class="cmd-line">
+            <span class="prompt-prefix" data-prompt>wrj@dev:~$</span>
+            <span class="cmd-text">cat ./resume.md --format=a4</span>
+          </div>
+          <div class="toolbar-actions">
+            <button class="btn-secondary" id="backHomeBtn" type="button">← 返回名片</button>
+            <button class="btn-primary" id="resumePrintBtn" type="button">⎙ 打印 / 导出 PDF</button>
+          </div>
+        </div>
+
+        <article class="resume-sheet" id="resumeSheet">
+          <!-- 简历页眉 -->
+          <header class="resume-header">
+            <div>
+              <h1 class="resume-name" id="resumeName">王同学</h1>
+              <p class="resume-role" id="resumeRole">全栈开发工程师</p>
+            </div>
+            <div class="resume-meta" id="resumeMeta"></div>
+          </header>
+
+          <!-- 01 个人简介 -->
+          <section class="resume-section">
+            <h2 class="resume-section-title"><span class="sec-num">01</span> 个人简介 <span class="sec-en">// SUMMARY</span></h2>
+            <p class="resume-summary" id="resumeSummary"></p>
+          </section>
+
+          <!-- 02 技术栈 -->
+          <section class="resume-section">
+            <h2 class="resume-section-title"><span class="sec-num">02</span> 技术栈 <span class="sec-en">// TECH STACK</span></h2>
+            <div class="skills-grid" id="resumeSkills"></div>
+          </section>
+
+          <!-- 03 工作经历 -->
+          <section class="resume-section">
+            <h2 class="resume-section-title"><span class="sec-num">03</span> 工作经历 <span class="sec-en">// EXPERIENCE</span></h2>
+            <div class="timeline-list" id="resumeExperience"></div>
+          </section>
+
+          <!-- 04 代表项目 -->
+          <section class="resume-section">
+            <h2 class="resume-section-title"><span class="sec-num">04</span> 代表项目 <span class="sec-en">// PROJECTS</span></h2>
+            <div class="projects-list" id="resumeProjects"></div>
+          </section>
+
+          <!-- 05 教育背景 -->
+          <section class="resume-section">
+            <h2 class="resume-section-title"><span class="sec-num">05</span> 教育背景 <span class="sec-en">// EDUCATION</span></h2>
+            <div class="education-list" id="resumeEducation"></div>
+          </section>
+        </article>
+      </section>
+    </main>
+
+    <!-- 底部状态栏 -->
+    <footer class="terminal-footer no-print">
+      <div class="footer-left">
+        <span class="status-badge">UTF-8</span>
+        <span class="status-badge">CLOUDFLARE EDGE</span>
+        <span id="footerViewMode">MODE: CARD</span>
+      </div>
+      <div class="footer-right">
+        <span id="footerClock">--:--:--</span>
+        <span>·</span>
+        <span>Press <kbd>1</kbd>/<kbd>2</kbd> switch view</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- 轻提示 Toast -->
+  <div class="toast no-print" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="./config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
