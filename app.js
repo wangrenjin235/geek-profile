@@ -133,6 +133,23 @@
     }
   }
 
+  const THEME_ICON_COLORS = {
+    emerald: ["#10e895", "#38bdf8", "#05080b"],
+    cyan: ["#22d3ee", "#818cf8", "#040810"],
+    amber: ["#f59e0b", "#fb7185", "#0b0805"],
+    violet: ["#a78bfa", "#34d399", "#070511"],
+  };
+
+  function updateThemeFavicon(theme) {
+    const link = $("faviconLink");
+    if (!link) return;
+    const [c1, c2, bg] = THEME_ICON_COLORS[theme] || THEME_ICON_COLORS.emerald;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="15" fill="${bg}" stroke="${c1}" stroke-opacity="0.7" stroke-width="2.5"/><path d="M12 22 L21 44 L32 23 L43 44 L52 22" fill="none" stroke="url(#g)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="51" cy="13" r="3.4" fill="${c1}"/></svg>`;
+    link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute("content", bg);
+  }
+
   function applyTheme(theme, persist = true) {
     if (!THEMES.includes(theme)) return;
     currentTheme = theme;
@@ -143,6 +160,7 @@
     if ($("themeLabel")) {
       $("themeLabel").textContent = theme.toUpperCase();
     }
+    updateThemeFavicon(theme);
     window.dispatchEvent(new CustomEvent("geek-theme-change", { detail: { theme } }));
   }
 
