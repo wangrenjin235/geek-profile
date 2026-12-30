@@ -655,3 +655,154 @@ describe("Code review regression tests", () => {
     expect(staleDel.status).toBe(401);
   });
 });
+
+describe("Expanded interactive features (now config, stats, guestbook)", () => {
+  test("validateAndNormalizeConfig accepts violet theme and optional now section", () => {
+    const cfg = sampleValidConfig();
+    cfg.terminal.defaultTheme = "violet";
+    cfg.now = {
+      updated: "2026.12",
+      focus: "AI Agents & Cloudflare Edge",
+      items: [
+        { tag: "构建中", text: "个人边缘工具矩阵" },
+        { tag: "", text: "" },
+      ],
+    };
+    const res = validateAndNormalizeConfig(cfg);
+    expect(res.ok).toBe(true);
+    expect(res.data.terminal.defaultTheme).toBe("violet");
+    expect(res.data.now.updated).toBe("2026.12");
+    expect(res.data.now.items).toEqual([{ tag: "构建中", text: "个人边缘工具矩阵" }]);
+
+    // Existing saved configs without `now` still validate cleanly
+    const legacy = sampleValidConfig();
+    const resLegacy = validateAndNormalizeConfig(legacy);
+    expect(resLegacy.ok).toBe(true);
+  });
+
+  test("GET /api/stats, POST /api/stats/visit, and POST /api/stats/like persist to D1 with like rate limit", async () => {
+    const db = createMockD1();
+    const env = { DB: db, ADMIN_PASSWORD: "pass" };
+
+    const init = await callApi("/api/stats", { env });
+    expect(init.status).toBe(200);
+    expect(await init.json()).toEqual({ views: 0, likes: 0 });
+
+    const v1 = await callApi("/api/stats/visit", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.31" },
+      body: {},
+      env,
+    });
+    expect(v1.status).toBe(200);
+    expect(await v1.json()).toEqual({ ok: true, views: 1, likes: 0 });
+
+    const l1 = await callApi("/api/stats/like", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.31" },
+      body: {},
+      env,
+    });
+    expect(l1.status).toBe(200);
+    expect(await l1.json()).toEqual({ ok: true, views: 1, likes: 1 });
+
+    // Exceed 20 likes/hour from same IP -> 429
+    for (let i = 0; i < 19; i++) {
+      const r = await callApi("/api/stats/like", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.31" },
+        body: {},
+        env,
+      });
+      expect(r.status).toBe(200);
+    }
+    const over = await callApi("/api/stats/like", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.31" },
+      body: {},
+      env,
+    });
+    expect(over.status).toBe(429);
+  });
+
+  test("guestbook CRUD: public GET/POST with validation & rate limit, admin-only DELETE", async () => {
+    const db = createMockD1();
+    const env = { DB: db, ADMIN_PASSWORD: "admin-secret" };
+
+    // Empty initially
+    const empty = await callApi("/api/guestbook", { env });
+    expect(empty.status).toBe(200);
+    expect(await empty.json()).toEqual({ items: [], total: 0 });
+
+    // Validation: empty message rejected
+    const bad = await callApi("/api/guestbook", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "203.0.113.50" },
+      body: { nickname: "Alice", message: "   " },
+      env,
+    });
+    expect(bad.status).toBe(400);
+
+    // Create 3 messages from same IP -> succeed; 4th -> 429
+    let firstId = null;
+    for (let i = 1; i <= 3; i++) {
+      const post = await callApi("/api/guestbook", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "203.0.113.50" },
+        body: { nickname: `访客${i}`, tag: "同行", message: `很酷的主页 #${i}` },
+        env,
+      });
+      expect(post.status).toBe(201);
+      const body = await post.json();
+      expect(body.ok).toBe(true);
+      expect(body.item.nickname).toBe(`访客${i}`);
+      if (i === 1) firstId = body.item.id;
+    }
+
+    const rateLimited = await callApi("/api/guestbook", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "203.0.113.50" },
+      body: { nickname: "访客4", message: "刷屏测试" },
+      env,
+    });
+    expect(rateLimited.status).toBe(429);
+
+    // Public list returns 3 items, newest first, without ip_hash leaked
+    const listRes = await callApi("/api/guestbook", { env });
+    expect(listRes.status).toBe(200);
+    const listBody = await listRes.json();
+    expect(listBody.total).toBe(3);
+    expect(listBody.items[0].nickname).toBe("访客3");
+    expect(listBody.items[0].ip_hash).toBeUndefined();
+
+    // Unauthenticated DELETE rejected with 401
+    const unauthDel = await callApi(`/api/guestbook/${firstId}`, {
+      method: "DELETE",
+      body: {},
+      env,
+    });
+    expect(unauthDel.status).toBe(401);
+
+    // Login as admin and DELETE firstId
+    const login = await callApi("/api/auth/login", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "203.0.113.99" },
+      body: { password: "admin-secret" },
+      env,
+    });
+    const cookie = (login.headers.get("Set-Cookie") || "").split(";")[0];
+
+    const delRes = await callApi(`/api/guestbook/${firstId}`, {
+      method: "DELETE",
+      headers: { Cookie: cookie },
+      body: {},
+      env,
+    });
+    expect(delRes.status).toBe(200);
+
+    const afterDel = await callApi("/api/guestbook", { env });
+    const afterBody = await afterDel.json();
+    expect(afterBody.total).toBe(2);
+    expect(afterBody.items.some((x) => x.id === firstId)).toBe(false);
+  });
+});

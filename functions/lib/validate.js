@@ -1,4 +1,4 @@
-const ALLOWED_THEMES = new Set(["emerald", "cyan", "amber"]);
+const ALLOWED_THEMES = new Set(["emerald", "cyan", "amber", "violet"]);
 const MAX_ARRAY_ITEMS = 50;
 
 function isPlainObject(val) {
@@ -277,39 +277,93 @@ export function validateAndNormalizeConfig(input) {
     });
   }
 
+  // 6. now (optional: current focus & dynamic items)
+  let nowSection;
+  if (input.now !== undefined && input.now !== null) {
+    if (!isPlainObject(input.now)) return { ok: false, error: "now 必须为对象" };
+    const nUpdated = readStr(input.now, "updated", { max: 40, fallback: "" });
+    const nFocus = readStr(input.now, "focus", { max: 200, fallback: "" });
+    if (nUpdated.error) return { ok: false, error: nUpdated.error };
+    if (nFocus.error) return { ok: false, error: nFocus.error };
+
+    const rawNowItems = input.now.items ?? [];
+    if (!Array.isArray(rawNowItems)) return { ok: false, error: "now.items 必须为数组" };
+    if (rawNowItems.length > 20) return { ok: false, error: "now.items 数量超过上限 (20)" };
+    const nowItems = [];
+    for (const item of rawNowItems) {
+      if (!isPlainObject(item)) return { ok: false, error: "now.items 元素必须为对象" };
+      const tag = readStr(item, "tag", { max: 30 });
+      const text = readStr(item, "text", { max: 240 });
+      if (tag.error) return { ok: false, error: tag.error };
+      if (text.error) return { ok: false, error: text.error };
+      if (!tag.value && !text.value) continue;
+      nowItems.push({ tag: tag.value, text: text.value });
+    }
+    nowSection = {
+      updated: nUpdated.value,
+      focus: nFocus.value,
+      items: nowItems,
+    };
+  }
+
+  const normalizedData = {
+    terminal: {
+      user: tUser.value || "user",
+      host: tHost.value || "dev",
+      defaultTheme: themeVal,
+      welcomeLines: tWelcome.value,
+    },
+    profile: {
+      name: pName.value,
+      handle: pHandle.value,
+      title: pTitle.value,
+      tagline: pTagline.value,
+      location: pLocation.value,
+      status: pStatus.value || "ONLINE",
+      avatarText: pAvatarText.value || Array.from(pName.value)[0] || "U",
+      avatarUrl: pAvatarUrl.value,
+      email: pEmail.value,
+      website: pWebsite.value,
+      github: pGithub.value,
+      typingPhrases: pTyping.value,
+      specs,
+    },
+    socials,
+    services,
+    resume: {
+      summary: rSummary.value,
+      skills,
+      experience,
+      projects,
+      education,
+    },
+  };
+  if (nowSection) {
+    normalizedData.now = nowSection;
+  }
+
+  return {
+    ok: true,
+    data: normalizedData,
+  };
+}
+
+export function validateGuestbookEntry(input) {
+  if (!isPlainObject(input)) {
+    return { ok: false, error: "留言内容必须为 JSON 对象" };
+  }
+  const nickname = readStr(input, "nickname", { max: 30, required: true });
+  const message = readStr(input, "message", { max: 240, required: true });
+  const tag = readStr(input, "tag", { max: 16, fallback: "" });
+  for (const r of [nickname, message, tag]) {
+    if (r.error) return { ok: false, error: r.error };
+  }
   return {
     ok: true,
     data: {
-      terminal: {
-        user: tUser.value || "user",
-        host: tHost.value || "dev",
-        defaultTheme: themeVal,
-        welcomeLines: tWelcome.value,
-      },
-      profile: {
-        name: pName.value,
-        handle: pHandle.value,
-        title: pTitle.value,
-        tagline: pTagline.value,
-        location: pLocation.value,
-        status: pStatus.value || "ONLINE",
-        avatarText: pAvatarText.value || pName.value.slice(0, 1),
-        avatarUrl: pAvatarUrl.value,
-        email: pEmail.value,
-        website: pWebsite.value,
-        github: pGithub.value,
-        typingPhrases: pTyping.value,
-        specs,
-      },
-      socials,
-      services,
-      resume: {
-        summary: rSummary.value,
-        skills,
-        experience,
-        projects,
-        education,
-      },
+      nickname: nickname.value,
+      message: message.value,
+      tag: tag.value,
     },
   };
 }

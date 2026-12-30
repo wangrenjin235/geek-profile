@@ -16,8 +16,17 @@ import {
   checkRateLimit,
   recordFailedAttempt,
   clearRateLimit,
+  consumeActionQuota,
+  getStats,
+  incrementStat,
+  listGuestbook,
+  addGuestbookEntry,
+  deleteGuestbookEntry,
 } from "../lib/db.js";
-import { validateAndNormalizeConfig } from "../lib/validate.js";
+import {
+  validateAndNormalizeConfig,
+  validateGuestbookEntry,
+} from "../lib/validate.js";
 
 const MAX_BODY_BYTES = 256 * 1024; // 256 KB
 const decoder = new TextDecoder();
@@ -306,6 +315,102 @@ export async function onRequest(context) {
 
       await deleteStoredProfile(env.DB);
       return jsonResponse({ ok: true, source: "default" });
+    }
+
+    // 8. GET /api/stats
+    if (subpath === "stats" && method === "GET") {
+      if (!hasDbBinding(env)) {
+        return jsonResponse({ views: 0, likes: 0 });
+      }
+      const stats = await getStats(env.DB);
+      return jsonResponse(stats);
+    }
+
+    // 9. POST /api/stats/visit
+    if (subpath === "stats/visit" && method === "POST") {
+      if (!hasDbBinding(env)) {
+        return jsonResponse({ ok: true, views: 0, likes: 0 });
+      }
+      const ipHash = await hashIp(getClientIp(request));
+      const quota = await consumeActionQuota(env.DB, `visit:${ipHash}`, 30, 3600);
+      if (!quota.allowed) {
+        const current = await getStats(env.DB);
+        return jsonResponse({ ok: true, ...current });
+      }
+      const stats = await incrementStat(env.DB, "views");
+      return jsonResponse({ ok: true, ...stats });
+    }
+
+    // 10. POST /api/stats/like
+    if (subpath === "stats/like" && method === "POST") {
+      if (!hasDbBinding(env)) {
+        return jsonResponse({ error: "服务端尚未绑定 Cloudflare D1 数据库 (DB)" }, 503);
+      }
+      const ipHash = await hashIp(getClientIp(request));
+      const quota = await consumeActionQuota(env.DB, `like:${ipHash}`, 20, 3600);
+      if (!quota.allowed) {
+        return jsonResponse(
+          { error: "点赞太热情啦，稍后再继续拍手吧！", retryAfter: quota.retryAfter },
+          429,
+          { "Retry-After": String(quota.retryAfter) }
+        );
+      }
+      const stats = await incrementStat(env.DB, "likes");
+      return jsonResponse({ ok: true, ...stats });
+    }
+
+    // 11. GET /api/guestbook
+    if (subpath === "guestbook" && method === "GET") {
+      if (!hasDbBinding(env)) {
+        return jsonResponse({ items: [], total: 0 });
+      }
+      const list = await listGuestbook(env.DB, 40);
+      return jsonResponse(list);
+    }
+
+    // 12. POST /api/guestbook
+    if (subpath === "guestbook" && method === "POST") {
+      if (!hasDbBinding(env)) {
+        return jsonResponse({ error: "服务端尚未绑定 Cloudflare D1 数据库 (DB)" }, 503);
+      }
+      const parsed = await readBoundedJson(request, 8 * 1024);
+      if (!parsed.ok) {
+        return jsonResponse({ error: parsed.error }, parsed.status);
+      }
+      const validated = validateGuestbookEntry(parsed.data);
+      if (!validated.ok) {
+        return jsonResponse({ error: validated.error }, 400);
+      }
+      const ipHash = await hashIp(getClientIp(request));
+      const quota = await consumeActionQuota(env.DB, `gb:${ipHash}`, 3, 10 * 60);
+      if (!quota.allowed) {
+        return jsonResponse(
+          {
+            error: `留言频率太快了，请 ${Math.ceil(quota.retryAfter / 60)} 分钟后再发`,
+            retryAfter: quota.retryAfter,
+          },
+          429,
+          { "Retry-After": String(quota.retryAfter) }
+        );
+      }
+      const item = await addGuestbookEntry(env.DB, { ...validated.data, ipHash });
+      return jsonResponse({ ok: true, item }, 201);
+    }
+
+    // 13. DELETE /api/guestbook/:id (admin only)
+    const gbDeleteMatch = subpath.match(/^guestbook\/(\d+)$/);
+    if (gbDeleteMatch && method === "DELETE") {
+      if (!(await isAuthenticated(request, env))) {
+        return jsonResponse({ error: "未登录或登录已过期，请重新验证密码" }, 401);
+      }
+      if (!hasDbBinding(env)) {
+        return jsonResponse({ error: "服务端尚未绑定 Cloudflare D1 数据库 (DB)" }, 503);
+      }
+      const deleted = await deleteGuestbookEntry(env.DB, Number(gbDeleteMatch[1]));
+      if (!deleted) {
+        return jsonResponse({ error: "该留言不存在或已被删除" }, 404);
+      }
+      return jsonResponse({ ok: true, id: Number(gbDeleteMatch[1]) });
     }
 
     return jsonResponse({ error: `未找到接口: /api/${subpath}` }, 404);

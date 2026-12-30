@@ -7,6 +7,14 @@
   }
 
   const DEFAULT_CONFIG = deepClone(rawDefault);
+  if (!DEFAULT_CONFIG.now) {
+    DEFAULT_CONFIG.now = {
+      updated: "2026.12",
+      focus: "构建零运维个人边缘服务矩阵与 AI Agent 提效工作流",
+      items: [],
+    };
+  }
+
   let savedConfig = deepClone(DEFAULT_CONFIG);
   let cfg = deepClone(DEFAULT_CONFIG);
   let isPreviewMode = false;
@@ -16,8 +24,9 @@
 
   const cloudLoadedListeners = [];
   const enterEditListeners = [];
+  const configAppliedListeners = [];
 
-  const THEMES = ["emerald", "cyan", "amber"];
+  const THEMES = ["emerald", "cyan", "amber", "violet"];
   let currentTheme = localStorage.getItem("geek-theme") || cfg.terminal.defaultTheme || "emerald";
   if (!THEMES.includes(currentTheme)) currentTheme = "emerald";
 
@@ -56,6 +65,12 @@
       out.terminal = { ...out.terminal, ...incoming.terminal };
       if (Array.isArray(incoming.terminal.welcomeLines)) {
         out.terminal.welcomeLines = deepClone(incoming.terminal.welcomeLines);
+      }
+    }
+    if (incoming.now && typeof incoming.now === "object") {
+      out.now = { ...out.now, ...incoming.now };
+      if (Array.isArray(incoming.now.items)) {
+        out.now.items = deepClone(incoming.now.items);
       }
     }
     if (incoming.profile && typeof incoming.profile === "object") {
@@ -108,6 +123,8 @@
     } catch {
       const ta = document.createElement("textarea");
       ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
       document.body.appendChild(ta);
       ta.select();
       document.execCommand("copy");
@@ -126,6 +143,14 @@
     if ($("themeLabel")) {
       $("themeLabel").textContent = theme.toUpperCase();
     }
+    window.dispatchEvent(new CustomEvent("geek-theme-change", { detail: { theme } }));
+  }
+
+  function cycleTheme() {
+    const next = THEMES[(THEMES.indexOf(currentTheme) + 1) % THEMES.length];
+    applyTheme(next);
+    showToast(`配色已切换: ${next.toUpperCase()}`);
+    return next;
   }
 
   function updateStorageBadge() {
@@ -193,7 +218,7 @@
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  // ---------------- 渲染名片主页 ----------------
+  // ---------------- 渲染名片主页基础部分 ----------------
   function renderHome() {
     const p = cfg.profile;
     const promptText = `${cfg.terminal.user}@${cfg.terminal.host}:~$`;
@@ -207,7 +232,7 @@
     if (avatarHref) {
       $("avatarFrame").innerHTML = `<img src="${escapeHtml(avatarHref)}" alt="${escapeHtml(p.name)}" />`;
     } else {
-      const mono = p.avatarText || (p.name || "U").slice(0, 1);
+      const mono = p.avatarText || Array.from(p.name || "U")[0] || "U";
       $("avatarFrame").innerHTML = `<div class="avatar-monogram" id="avatarMonogram">${escapeHtml(mono)}</div>`;
     }
 
@@ -227,6 +252,16 @@
       ghBtn.hidden = true;
     }
 
+    const ghProfileLink = $("ghProfileLink");
+    if (ghProfileLink) {
+      if (ghHref) {
+        ghProfileLink.href = ghHref;
+        ghProfileLink.hidden = false;
+      } else {
+        ghProfileLink.hidden = true;
+      }
+    }
+
     $("copyEmailBtn").hidden = !p.email;
 
     $("specsList").innerHTML = (p.specs || [])
@@ -235,6 +270,25 @@
           `<div class="spec-row"><dt>${escapeHtml(s.key)}</dt><dd>${escapeHtml(s.value)}</dd></div>`
       )
       .join("");
+
+    // Now 近期动态
+    const nowCfg = cfg.now || DEFAULT_CONFIG.now;
+    if ($("nowFocus")) $("nowFocus").textContent = nowCfg.focus || "持续构建与探索中";
+    if ($("nowUpdated")) $("nowUpdated").textContent = nowCfg.updated ? `更新 ${nowCfg.updated}` : "Now";
+    if ($("nowList")) {
+      const items = Array.isArray(nowCfg.items) ? nowCfg.items : [];
+      $("nowList").innerHTML = items.length
+        ? items
+            .map(
+              (item) => `
+              <li class="now-item">
+                <span class="now-tag">${escapeHtml(item.tag || "动态")}</span>
+                <span class="now-text">${escapeHtml(item.text)}</span>
+              </li>`
+            )
+            .join("")
+        : `<li class="now-item"><span class="now-text">可在「编辑」面板添加近期关注与在做的项目。</span></li>`;
+    }
 
     // 服务站点矩阵
     const services = cfg.services || [];
@@ -305,12 +359,8 @@
     $("resumeRole").textContent = p.title || "";
 
     const metaParts = [];
-    if (p.location) {
-      metaParts.push(`<span>📍 ${escapeHtml(p.location)}</span>`);
-    }
-    if (p.email) {
-      metaParts.push(`<a href="mailto:${escapeHtml(p.email)}">✉ ${escapeHtml(p.email)}</a>`);
-    }
+    if (p.location) metaParts.push(`<span>📍 ${escapeHtml(p.location)}</span>`);
+    if (p.email) metaParts.push(`<a href="mailto:${escapeHtml(p.email)}">✉ ${escapeHtml(p.email)}</a>`);
     const ghHref = safeHref(p.github);
     if (ghHref) {
       metaParts.push(
@@ -324,7 +374,6 @@
       );
     }
     $("resumeMeta").innerHTML = metaParts.join("");
-
     $("resumeSummary").textContent = r.summary || "";
 
     $("resumeSkills").innerHTML = (r.skills || [])
@@ -465,6 +514,7 @@
     startTyping();
     updatePreviewBanner();
     updateStorageBadge();
+    configAppliedListeners.forEach((fn) => fn(deepClone(cfg)));
   }
 
   function clearPreview() {
@@ -493,14 +543,19 @@
         [
           "可用命令列表:",
           "  whoami       查看个人简介",
+          "  now          查看近期动态",
+          "  stats        查看站点访问与点赞遥测",
+          "  like         给站长点一个赞",
           "  skills       列出核心技术栈",
           "  projects     查看代表项目",
           "  sites        查看已部署的在线站点",
+          "  guestbook    跳转到访客留言墙",
           "  contact      显示联系方式并复制邮箱",
           "  resume       切换到完整简历视图",
           "  edit         打开个人信息可视化编辑器",
+          "  palette      打开 Ctrl+K 全局命令面板",
           "  print        打印 / 导出 PDF 简历",
-          "  theme        切换终端配色 (emerald / cyan / amber)",
+          "  theme        切换配色 (emerald / cyan / amber / violet)",
           "  clear        清空终端输出",
         ].join("\n"),
         "is-accent"
@@ -511,6 +566,32 @@
       appendLine(`${p.name} (@${p.handle}) — ${p.title}`);
       appendLine(`坐标: ${p.location} | 状态: ${p.status}`);
       appendLine(cfg.resume.summary);
+    },
+    now() {
+      const n = cfg.now || DEFAULT_CONFIG.now;
+      appendLine(`[NOW ${n.updated || ""}] ${n.focus || ""}`, "is-accent");
+      (n.items || []).forEach((it) => appendLine(`  · [${it.tag}] ${it.text}`));
+    },
+    stats() {
+      const views = $("statViews")?.textContent || "--";
+      const likes = $("statLikes")?.textContent || "--";
+      appendLine(`Cloudflare D1 Telemetry -> 累计访问: ${views} | 收获拍手: ${likes}`, "is-accent");
+    },
+    like() {
+      if (window.GeekVisuals?.triggerLike) {
+        window.GeekVisuals.triggerLike();
+        appendLine("✦ Boost sent to Cloudflare D1!", "is-accent");
+      }
+    },
+    guestbook() {
+      switchView("home");
+      $("guestbookSection")?.scrollIntoView({ behavior: "smooth" });
+      appendLine("Jumping to ~/guestbook ...", "is-accent");
+    },
+    palette() {
+      if (window.GeekVisuals?.openPalette) {
+        window.GeekVisuals.openPalette();
+      }
     },
     skills() {
       (cfg.resume.skills || []).forEach((g) => {
@@ -559,7 +640,7 @@
       cliOutput.innerHTML = "";
     },
     ls() {
-      appendLine("README.md   config.js   resume.md   config.edit   services/   projects/");
+      appendLine("README.md   config.js   resume.md   now.md   guestbook/   services/   projects/");
     },
     sudo(arg) {
       if (arg === "hire-me") {
@@ -607,18 +688,12 @@
   function bindEvents() {
     $("tabHome").addEventListener("click", () => switchView("home"));
     $("tabResume").addEventListener("click", () => switchView("resume"));
-    if ($("tabEdit")) {
-      $("tabEdit").addEventListener("click", () => switchView("edit"));
-    }
+    if ($("tabEdit")) $("tabEdit").addEventListener("click", () => switchView("edit"));
     $("openResumeBtn").addEventListener("click", () => switchView("resume"));
     $("backHomeBtn").addEventListener("click", () => switchView("home"));
 
-    if ($("returnToEditBtn")) {
-      $("returnToEditBtn").addEventListener("click", () => switchView("edit"));
-    }
-    if ($("exitPreviewBtn")) {
-      $("exitPreviewBtn").addEventListener("click", clearPreview);
-    }
+    if ($("returnToEditBtn")) $("returnToEditBtn").addEventListener("click", () => switchView("edit"));
+    if ($("exitPreviewBtn")) $("exitPreviewBtn").addEventListener("click", clearPreview);
 
     $("copyEmailBtn").addEventListener("click", () => {
       if (cfg.profile.email) copyText(cfg.profile.email, "邮箱");
@@ -631,11 +706,7 @@
     $("printBtn").addEventListener("click", triggerPrint);
     $("resumePrintBtn").addEventListener("click", triggerPrint);
 
-    $("themeBtn").addEventListener("click", () => {
-      const next = THEMES[(THEMES.indexOf(currentTheme) + 1) % THEMES.length];
-      applyTheme(next);
-      showToast(`配色已切换: ${next.toUpperCase()}`);
-    });
+    $("themeBtn").addEventListener("click", cycleTheme);
 
     $("cliForm").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -672,8 +743,15 @@
       chip.addEventListener("click", () => runCommand(chip.dataset.cmd));
     });
 
-    // 全局快捷键（在任意表单输入控件内自动禁用）
+    // 全局快捷键（Ctrl+K 全局可用；1/2/3/斜杠在表单内禁用）
     document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (window.GeekVisuals?.togglePalette) {
+          window.GeekVisuals.togglePalette();
+        }
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (isEditableElement(document.activeElement)) return;
       if (e.key === "1") switchView("home");
@@ -696,10 +774,12 @@
   }
 
   function startClock() {
-    const el = $("footerClock");
+    const footerEl = $("footerClock");
+    const heroEl = $("heroClock");
     const update = () => {
-      const now = new Date();
-      el.textContent = now.toTimeString().slice(0, 8);
+      const t = new Date().toTimeString().slice(0, 8);
+      if (footerEl) footerEl.textContent = t;
+      if (heroEl) heroEl.textContent = t;
     };
     update();
     setInterval(update, 1000);
@@ -719,7 +799,6 @@
       const contentType = (res.headers.get("content-type") || "").toLowerCase();
       if (!contentType.includes("application/json")) return;
       const body = await res.json();
-      // 防止慢响应覆盖用户已进入预览或已新保存的数据
       if (isPreviewMode || profileRevision !== startRev) return;
       if (body && body.source === "d1" && body.data) {
         cloudMeta = { source: "d1", updatedAt: body.updatedAt || null };
@@ -734,8 +813,9 @@
     }
   }
 
-  // ---------------- 暴露给 editor.js 的公共接口 ----------------
+  // ---------------- 暴露给 visuals.js / editor.js 的公共接口 ----------------
   window.GeekApp = {
+    THEMES,
     getDefaultConfig: () => deepClone(DEFAULT_CONFIG),
     getSavedConfig: () => deepClone(savedConfig),
     getConfig: () => deepClone(cfg),
@@ -743,6 +823,9 @@
     applyConfig,
     clearPreview,
     switchView,
+    applyTheme,
+    cycleTheme,
+    copyText,
     showToast,
     escapeHtml,
     safeHref,
@@ -760,6 +843,9 @@
     },
     onEnterEdit(fn) {
       if (typeof fn === "function") enterEditListeners.push(fn);
+    },
+    onConfigApplied(fn) {
+      if (typeof fn === "function") configAppliedListeners.push(fn);
     },
   };
 

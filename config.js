@@ -8,10 +8,21 @@ window.PROFILE_CONFIG = {
   terminal: {
     user: "wrj",
     host: "dev",
-    defaultTheme: "emerald", // 可选: "emerald" (荧光绿) | "cyan" (极客蓝) | "amber" (复古琥珀)
+    defaultTheme: "emerald", // 可选: "emerald" (荧光绿) | "cyan" (极客蓝) | "amber" (复古琥珀) | "violet" (赛博紫)
     welcomeLines: [
-      "Welcome to wrj@dev — Personal Terminal & Resume v2.0",
-      "输入 `help` 查看可用命令，或直接点击下方快捷命令 / 切换顶部 [2] ./resume 查看完整简历。",
+      "Welcome to wrj@dev — Personal Telemetry Deck & Resume v3.0",
+      "输入 `help` 查看可用命令，或按 `Ctrl+K` 打开全局命令面板 / 切换顶部 [2] 简历、[3] 编辑。",
+    ],
+  },
+
+  // 近期在做（Now 动态模块，可在 ./edit 中随时更新）
+  now: {
+    updated: "2026.12",
+    focus: "构建零运维个人边缘服务矩阵与 AI Agent 提效工作流",
+    items: [
+      { tag: "构建中", text: "基于 Cloudflare Pages + D1 的极客个人门户与加密聊天室" },
+      { tag: "探索中", text: "MCP 协议、多 Agent 协作编排与工程自动化脚本" },
+      { tag: "沉淀中", text: "Java 高并发架构实践与边缘计算零成本部署方案" },
     ],
   },
 

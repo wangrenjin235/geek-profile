@@ -13,7 +13,7 @@
     hasPassword: false,
     offline: false,
     localMode: false,
-    activeTab: "basic", // basic | links | resume | backup
+    activeTab: "basic", // basic | links | resume | backup | guestbook
     draft: App.getConfig(),
     dirty: false,
     saving: false,
@@ -21,6 +21,8 @@
     loggingIn: false,
     showPassword: false,
     lockoutUntil: 0,
+    guestbookItems: [],
+    guestbookLoading: false,
   };
 
   let lockoutTimer = null;
@@ -72,8 +74,12 @@
   }
 
   function getListByKey(key) {
+    if (!state.draft.now) {
+      state.draft.now = { updated: "", focus: "", items: [] };
+    }
     switch (key) {
       case "specs": return state.draft.profile.specs;
+      case "nowItems": return state.draft.now.items;
       case "services": return state.draft.services;
       case "socials": return state.draft.socials;
       case "skills": return state.draft.resume.skills;
@@ -88,6 +94,8 @@
     switch (key) {
       case "specs":
         return { key: "", value: "" };
+      case "nowItems":
+        return { tag: "构建中", text: "" };
       case "services":
         return { name: "", path: "~/", desc: "", url: "", tag: "", status: "UP" };
       case "socials":
@@ -497,7 +505,15 @@
             }))
           : base.resume.education;
 
-        if (!specs || !socials || !services || !skills || !experience || !projects || !education) {
+        const nowIn = isPlainObj(parsed.now) ? parsed.now : null;
+        const nowItems = nowIn && nowIn.items !== undefined
+          ? normalizeImportedArray(nowIn.items, (it) => ({
+              tag: String(it.tag ?? ""),
+              text: String(it.text ?? ""),
+            }))
+          : base.now.items;
+
+        if (!specs || !socials || !services || !skills || !experience || !projects || !education || !nowItems) {
           App.showToast("✕ JSON 中存在非法的列表字段结构");
           return;
         }
@@ -506,10 +522,15 @@
           terminal: {
             user: String(tIn.user ?? base.terminal.user),
             host: String(tIn.host ?? base.terminal.host),
-            defaultTheme: ["emerald", "cyan", "amber"].includes(tIn.defaultTheme)
+            defaultTheme: ["emerald", "cyan", "amber", "violet"].includes(tIn.defaultTheme)
               ? tIn.defaultTheme
               : base.terminal.defaultTheme,
             welcomeLines: tIn.welcomeLines !== undefined ? normalizeStrList(tIn.welcomeLines) : base.terminal.welcomeLines,
+          },
+          now: {
+            updated: String(nowIn?.updated ?? base.now.updated),
+            focus: String(nowIn?.focus ?? base.now.focus),
+            items: nowItems,
           },
           profile: {
             name: String(pIn.name ?? base.profile.name),
@@ -735,6 +756,7 @@
               <option value="emerald" ${t.defaultTheme === "emerald" ? "selected" : ""}>Emerald（荧光绿）</option>
               <option value="cyan" ${t.defaultTheme === "cyan" ? "selected" : ""}>Cyan（极客蓝）</option>
               <option value="amber" ${t.defaultTheme === "amber" ? "selected" : ""}>Amber（复古琥珀）</option>
+              <option value="violet" ${t.defaultTheme === "violet" ? "selected" : ""}>Violet（赛博紫）</option>
             </select>
           </label>
         </div>
@@ -742,6 +764,39 @@
           <span>终端欢迎语（每行一条）</span>
           <textarea class="editor-textarea" rows="3" data-path="terminal.welcomeLines" data-format="lines">${esc(arrayToLines(t.welcomeLines))}</textarea>
         </label>
+      </div>
+
+      <div class="editor-section-card">
+        <div class="section-header">
+          <span class="section-tag">NOW // 近期在做与动态</span>
+          <button type="button" class="btn-secondary btn-sm" data-add="nowItems">+ 添加动态</button>
+        </div>
+        <div class="editor-grid-2">
+          <label class="editor-field">
+            <span>当前主线焦点</span>
+            <input class="editor-input" data-path="now.focus" value="${esc(state.draft.now?.focus || "")}" placeholder="如：构建 AI Agent 与边缘工具矩阵" />
+          </label>
+          <label class="editor-field">
+            <span>更新日期标签</span>
+            <input class="editor-input" data-path="now.updated" value="${esc(state.draft.now?.updated || "")}" placeholder="如：2026.12" />
+          </label>
+        </div>
+        <div class="editor-list">
+          ${(state.draft.now?.items || [])
+            .map(
+              (item, i) => `
+            <div class="editor-item-row">
+              <input class="editor-input" style="max-width:120px" data-path="now.items.${i}.tag" value="${esc(item.tag)}" placeholder="标签 (如 构建中)" />
+              <input class="editor-input" style="flex:1" data-path="now.items.${i}.text" value="${esc(item.text)}" placeholder="近期在做的事项内容" />
+              <div class="item-controls">
+                <button type="button" class="icon-mini" data-move="nowItems:${i}:-1" title="上移">↑</button>
+                <button type="button" class="icon-mini" data-move="nowItems:${i}:1" title="下移">↓</button>
+                <button type="button" class="icon-mini is-danger" data-del="nowItems:${i}" title="删除">✕</button>
+              </div>
+            </div>`
+            )
+            .join("") || `<p class="editor-muted">暂无近期动态，点击右上角「+ 添加动态」。</p>`}
+        </div>
       </div>`;
   }
 
@@ -1070,6 +1125,92 @@
       </div>`;
   }
 
+  async function loadAdminGuestbook() {
+    if (location.protocol === "file:" || state.offline) return;
+    state.guestbookLoading = true;
+    render();
+    try {
+      const res = await fetch("/api/guestbook", { cache: "no-store", credentials: "same-origin" });
+      if (res.ok) {
+        const data = await res.json();
+        state.guestbookItems = data.items || [];
+      }
+    } catch {
+      // ignore
+    } finally {
+      state.guestbookLoading = false;
+      render();
+    }
+  }
+
+  async function handleDeleteGuestbook(id) {
+    if (!window.confirm("确认永久删除这条访客留言吗？")) return;
+    try {
+      const res = await fetch(`/api/guestbook/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (res.status === 401) {
+        state.authenticated = false;
+        state.loginError = "登录已过期，请重新验证密码";
+        render();
+        return;
+      }
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        App.showToast(`✕ 删除失败：${d.error || res.status}`);
+        return;
+      }
+      state.guestbookItems = state.guestbookItems.filter((it) => it.id !== id);
+      App.showToast("✓ 留言已从 Cloudflare D1 删除");
+      if (window.GeekVisuals?.reloadGuestbook) {
+        window.GeekVisuals.reloadGuestbook();
+      }
+      render();
+    } catch {
+      App.showToast("✕ 网络异常，删除失败");
+    }
+  }
+
+  function renderGuestbookAdminTab() {
+    const canModerate = state.authenticated && state.hasDb && !state.offline && !state.localMode;
+    return `
+      <div class="editor-section-card">
+        <div class="section-header">
+          <span class="section-tag">GUESTBOOK // 访客留言审核与管理</span>
+          <button type="button" class="btn-secondary btn-sm" id="refreshGbBtn">↻ 刷新列表</button>
+        </div>
+        ${
+          !canModerate
+            ? `<p class="editor-muted">需在已绑定 Cloudflare D1 并通过管理员密码登录后管理访客留言。</p>`
+            : state.guestbookLoading
+              ? `<p class="editor-muted">正在加载 Cloudflare D1 留言记录...</p>`
+              : state.guestbookItems.length === 0
+                ? `<p class="editor-muted">当前暂无访客留言。</p>`
+                : `<div class="editor-list">
+                    ${state.guestbookItems
+                      .map(
+                        (it) => `
+                      <div class="admin-gb-row">
+                        <div class="admin-gb-main">
+                          <div class="gb-entry-head">
+                            <span class="gb-nick">${esc(it.nickname)}</span>
+                            ${it.tag ? `<span class="gb-badge">${esc(it.tag)}</span>` : ""}
+                            <span class="gb-time">${esc(formatTime(it.createdAt))}</span>
+                          </div>
+                          <p class="gb-msg">${esc(it.message)}</p>
+                        </div>
+                        <button type="button" class="btn-danger btn-sm" data-del-gb="${it.id}">删除</button>
+                      </div>`
+                      )
+                      .join("")}
+                  </div>`
+        }
+      </div>`;
+  }
+
   function renderEditorWorkspace() {
     const meta = App.getCloudMeta();
     const canSaveCloud = state.authenticated && state.hasDb && !state.offline && !state.localMode;
@@ -1077,6 +1218,7 @@
     if (state.activeTab === "basic") tabHtml = renderBasicTab();
     else if (state.activeTab === "links") tabHtml = renderLinksTab();
     else if (state.activeTab === "resume") tabHtml = renderResumeTab();
+    else if (state.activeTab === "guestbook") tabHtml = renderGuestbookAdminTab();
     else tabHtml = renderBackupTab();
 
     return `
@@ -1115,10 +1257,11 @@
       }
 
       <div class="editor-tabs" role="tablist">
-        <button type="button" class="editor-tab ${state.activeTab === "basic" ? "active" : ""}" data-tab="basic">1. 基础名片 &amp; 终端</button>
+        <button type="button" class="editor-tab ${state.activeTab === "basic" ? "active" : ""}" data-tab="basic">1. 名片 &amp; 近期动态</button>
         <button type="button" class="editor-tab ${state.activeTab === "links" ? "active" : ""}" data-tab="links">2. 站点 &amp; 联系方式</button>
         <button type="button" class="editor-tab ${state.activeTab === "resume" ? "active" : ""}" data-tab="resume">3. 完整简历</button>
-        <button type="button" class="editor-tab ${state.activeTab === "backup" ? "active" : ""}" data-tab="backup">4. 备份 &amp; 重置</button>
+        <button type="button" class="editor-tab ${state.activeTab === "guestbook" ? "active" : ""}" data-tab="guestbook">4. 留言管理</button>
+        <button type="button" class="editor-tab ${state.activeTab === "backup" ? "active" : ""}" data-tab="backup">5. 备份 &amp; 重置</button>
       </div>
 
       <div class="editor-tab-body" id="editorTabBody">
@@ -1172,7 +1315,20 @@
     root.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.activeTab = btn.dataset.tab;
-        render();
+        if (state.activeTab === "guestbook") {
+          loadAdminGuestbook();
+        } else {
+          render();
+        }
+      });
+    });
+
+    const refreshGbBtn = root.querySelector("#refreshGbBtn");
+    if (refreshGbBtn) refreshGbBtn.addEventListener("click", loadAdminGuestbook);
+
+    root.querySelectorAll("[data-del-gb]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        handleDeleteGuestbook(Number(btn.dataset.delGb));
       });
     });
 

@@ -1,6 +1,9 @@
 .wrangler/
 .dev.vars
 .superpowers/
+docs/superpowers/
+.idea/
+*.iml
 node_modules/
 .DS_Store
 Thumbs.db

@@ -3,20 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>wrj@dev — Geek Terminal & Resume</title>
-  <meta name="description" content="极客暗黑终端风个人名片主页与在线简历" />
+  <title>wrj@dev — Geek Telemetry Deck & Resume</title>
+  <meta name="description" content="极客终端风个人主页、作品展柜、实时 GitHub 脉冲、D1 访客留言墙与在线简历" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <!-- 背景网格与轻微扫描线（打印时自动隐藏） -->
-  <div class="bg-grid" aria-hidden="true"></div>
-  <div class="bg-scanlines" aria-hidden="true"></div>
+  <!-- 动态星阵画布 + 精密网格与氛围光晕（打印自动隐藏） -->
+  <canvas class="bg-canvas no-print" id="ambientCanvas" aria-hidden="true"></canvas>
+  <div class="bg-grid no-print" aria-hidden="true"></div>
+  <div class="bg-aurora no-print" aria-hidden="true"></div>
 
   <div class="app-shell">
-    <!-- 顶部终端窗口栏 -->
+    <!-- 顶部控制台导航栏 -->
     <header class="terminal-chrome no-print">
       <div class="chrome-left">
         <div class="window-dots" aria-hidden="true">
@@ -40,11 +41,15 @@
       </nav>
 
       <div class="chrome-right">
-        <button class="icon-btn" id="themeBtn" type="button" title="切换终端配色 (绿/蓝/琥珀)">
+        <button class="icon-btn" id="cmdPaletteBtn" type="button" title="打开全局命令面板 (Ctrl+K)">
+          <span class="cmd-k-icon">⌘K</span>
+          <span class="btn-label">面板</span>
+        </button>
+        <button class="icon-btn" id="themeBtn" type="button" title="切换配色主题 (绿/蓝/琥珀/紫)">
           <span class="theme-dot"></span>
           <span class="btn-label" id="themeLabel">EMERALD</span>
         </button>
-        <button class="icon-btn accent-btn" id="printBtn" type="button" title="导出 / 打印 PDF 简历">
+        <button class="icon-btn accent-btn" id="printBtn" type="button" title="导出 / 打印 A4 PDF 简历">
           <span>⎙</span>
           <span class="btn-label">PDF</span>
         </button>
@@ -65,104 +70,265 @@
         </div>
       </div>
 
-      <!-- ==================== VIEW 1: 名片主页 ==================== -->
+      <!-- ==================== VIEW 1: 极客主页 Bento 舱 ==================== -->
       <section class="view-panel active" id="view-home" aria-label="个人名片主页">
-        <!-- Hero Neofetch 卡片 -->
-        <div class="panel-card hero-card">
-          <div class="cmd-line">
-            <span class="prompt-prefix" data-prompt>wrj@dev:~$</span>
-            <span class="cmd-text">neofetch --profile</span>
-          </div>
+        <!-- 1. 非对称主舞台：左侧身份核心 + 右侧实时遥测舱 -->
+        <div class="hero-stage deck-reveal">
+          <div class="hero-main spotlight-card">
+            <div class="hero-top-meta">
+              <span class="prompt-prefix" data-prompt>wrj@dev:~$</span>
+              <span class="cmd-text">neofetch --profile</span>
+              <span class="status-pill">
+                <span class="pulse-dot"></span>
+                <span id="profileStatus">ONLINE</span>
+              </span>
+            </div>
 
-          <div class="hero-grid">
-            <div class="hero-left">
+            <div class="hero-identity-block">
               <div class="avatar-frame" id="avatarFrame">
                 <div class="avatar-monogram" id="avatarMonogram">W</div>
               </div>
-              <div class="status-pill">
-                <span class="pulse-dot"></span>
-                <span id="profileStatus">ONLINE</span>
+              <div class="hero-titles">
+                <div class="identity-row">
+                  <h1 class="hero-name" id="heroName">王同学</h1>
+                  <span class="hero-handle" id="heroHandle">@wangrenjin235</span>
+                </div>
+                <p class="hero-title" id="heroTitle"></p>
+                <div class="typing-line">
+                  <span class="typing-caret">&gt;</span>
+                  <span id="typingText"></span><span class="cursor-block" aria-hidden="true"></span>
+                </div>
               </div>
             </div>
 
-            <div class="hero-right">
-              <div class="identity-row">
-                <h1 class="hero-name" id="heroName">王同学</h1>
-                <span class="hero-handle" id="heroHandle">@wangrenjin235</span>
-              </div>
-              <p class="hero-title" id="heroTitle"></p>
-              <div class="typing-line">
-                <span class="typing-caret">&gt;</span>
-                <span id="typingText"></span><span class="cursor-block" aria-hidden="true"></span>
-              </div>
-              <p class="hero-tagline" id="heroTagline"></p>
+            <p class="hero-tagline" id="heroTagline"></p>
 
-              <dl class="specs-list" id="specsList"></dl>
+            <dl class="specs-list" id="specsList"></dl>
 
-              <div class="hero-actions">
-                <button class="btn-primary" id="openResumeBtn" type="button">
-                  <span>$ cat resume.md</span>
-                  <span class="btn-sub">查看完整简历</span>
-                </button>
-                <button class="btn-secondary" id="copyEmailBtn" type="button">
-                  <span>$ copy email</span>
-                </button>
-                <a class="btn-secondary" id="githubLinkBtn" href="#" target="_blank" rel="noopener noreferrer">
-                  <span>$ open github ↗</span>
-                </a>
+            <div class="hero-actions">
+              <button class="btn-primary" id="openResumeBtn" type="button">
+                <span>查看完整简历</span>
+                <span class="btn-sub">resume.md</span>
+              </button>
+              <button class="btn-secondary" id="copyEmailBtn" type="button">
+                <span>复制邮箱</span>
+              </button>
+              <a class="btn-secondary" id="githubLinkBtn" href="#" target="_blank" rel="noopener noreferrer">
+                <span>GitHub ↗</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- 右侧实时遥测 + 点赞互动舱 -->
+          <aside class="telemetry-deck spotlight-card" aria-label="站点实时遥测与互动">
+            <div class="telemetry-head">
+              <span class="telemetry-title">实时遥测 · Telemetry</span>
+              <span class="telemetry-clock" id="heroClock">--:--:--</span>
+            </div>
+
+            <!-- 精密示波器信号波形（纯 SVG，自动适配主题色） -->
+            <div class="scope-box" aria-hidden="true">
+              <svg class="scope-svg" viewBox="0 0 320 68" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="scopeFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.28" />
+                    <stop offset="100%" stop-color="var(--accent)" stop-opacity="0" />
+                  </linearGradient>
+                </defs>
+                <line x1="0" y1="34" x2="320" y2="34" stroke="rgba(148,163,184,0.14)" stroke-dasharray="3 4" />
+                <path class="scope-area" d="M0,34 L36,34 L50,24 L62,46 L76,12 L90,54 L104,34 L148,34 L162,22 L176,48 L190,18 L204,44 L218,34 L268,34 L280,26 L292,40 L306,34 L320,34 L320,68 L0,68 Z" fill="url(#scopeFill)" />
+                <path class="scope-line" d="M0,34 L36,34 L50,24 L62,46 L76,12 L90,54 L104,34 L148,34 L162,22 L176,48 L190,18 L204,44 L218,34 L268,34 L280,26 L292,40 L306,34 L320,34" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span class="scope-caption">Cloudflare Edge · D1 Sync</span>
+            </div>
+
+            <div class="metric-pair">
+              <div class="metric-box">
+                <span class="metric-label">累计访问</span>
+                <strong class="metric-num" id="statViews">--</strong>
               </div>
+              <div class="metric-box">
+                <span class="metric-label">收获拍手</span>
+                <strong class="metric-num accent-num" id="statLikes">--</strong>
+              </div>
+            </div>
+
+            <div class="like-action-wrap">
+              <button type="button" class="like-btn" id="likeBtn">
+                <span class="like-icon" aria-hidden="true">✦</span>
+                <span>点个赞 · Boost</span>
+              </button>
+              <span class="like-burst-layer" id="likeBurstLayer" aria-hidden="true"></span>
+            </div>
+
+            <button type="button" class="quick-palette-bar" id="heroPaletteBtn">
+              <span>快速搜索项目、站点、主题或命令...</span>
+              <kbd>Ctrl K</kbd>
+            </button>
+          </aside>
+        </div>
+
+        <!-- 2. Bento 第一行：近期在做（Now） + 可视化能力图谱（Skill Radar） -->
+        <div class="bento-row bento-now-radar">
+          <div class="panel-card spotlight-card" id="nowSection">
+            <div class="deck-header">
+              <div>
+                <h2 class="deck-title">近期在做</h2>
+                <p class="deck-sub" id="nowFocus"></p>
+              </div>
+              <span class="deck-pill" id="nowUpdated">Now</span>
+            </div>
+            <ul class="now-list" id="nowList"></ul>
+          </div>
+
+          <div class="panel-card spotlight-card" id="skillRadarCard">
+            <div class="deck-header">
+              <div>
+                <h2 class="deck-title">能力雷达</h2>
+                <p class="deck-sub">根据技术栈矩阵实时生成</p>
+              </div>
+              <span class="deck-pill" id="skillCountPill">4 维度</span>
+            </div>
+            <div class="radar-wrap" id="skillRadarWrap"></div>
+          </div>
+        </div>
+
+        <!-- 3. 精选项目展柜（支持技术标签筛选 + 详情弹窗） -->
+        <div class="panel-card spotlight-card" id="featuredProjectsSection">
+          <div class="deck-header deck-header-wrap">
+            <div>
+              <h2 class="deck-title">精选作品与实践</h2>
+              <p class="deck-sub">点击任意项目卡片查看架构亮点与链接</p>
+            </div>
+            <div class="filter-pills" id="projectFilters" role="tablist" aria-label="按技术栈筛选项目"></div>
+          </div>
+          <div class="featured-projects-grid" id="homeProjectsGrid"></div>
+        </div>
+
+        <!-- 4. Bento 第二行：GitHub 实时脉冲 + 交互式终端 -->
+        <div class="bento-row bento-equal">
+          <div class="panel-card spotlight-card" id="githubPulseCard">
+            <div class="deck-header">
+              <div>
+                <h2 class="deck-title">GitHub 实时脉冲</h2>
+                <p class="deck-sub" id="ghSubText">同步开源仓库与近期提交</p>
+              </div>
+              <a class="deck-link" id="ghProfileLink" href="#" target="_blank" rel="noopener noreferrer">主页 ↗</a>
+            </div>
+            <div class="gh-stats-strip" id="ghStatsStrip"></div>
+            <div class="gh-lang-bar" id="ghLangBar" aria-hidden="true"></div>
+            <div class="gh-repos-list" id="ghReposList"></div>
+          </div>
+
+          <div class="panel-card cli-card spotlight-card">
+            <div class="deck-header">
+              <div>
+                <h2 class="deck-title">交互式终端</h2>
+                <p class="deck-sub">按 <kbd>/</kbd> 聚焦 · <kbd>Tab</kbd> 补全 · <kbd>↑</kbd><kbd>↓</kbd> 历史</p>
+              </div>
+              <span class="deck-pill">shell</span>
+            </div>
+
+            <div class="cli-output" id="cliOutput" role="log" aria-live="polite"></div>
+
+            <form class="cli-input-row" id="cliForm" autocomplete="off">
+              <label class="prompt-prefix" for="cliInput" data-prompt>wrj@dev:~$</label>
+              <input
+                id="cliInput"
+                class="cli-input"
+                type="text"
+                placeholder="输入 help / now / stats / like / skills / projects / theme ..."
+                spellcheck="false"
+              />
+            </form>
+
+            <div class="cli-chips" id="cliChips">
+              <button type="button" class="chip" data-cmd="help">help</button>
+              <button type="button" class="chip" data-cmd="whoami">whoami</button>
+              <button type="button" class="chip" data-cmd="now">now</button>
+              <button type="button" class="chip" data-cmd="stats">stats</button>
+              <button type="button" class="chip" data-cmd="skills">skills</button>
+              <button type="button" class="chip" data-cmd="projects">projects</button>
+              <button type="button" class="chip" data-cmd="theme">theme</button>
+              <button type="button" class="chip" data-cmd="clear">clear</button>
             </div>
           </div>
         </div>
 
-        <!-- 交互式终端 -->
-        <div class="panel-card cli-card">
-          <div class="section-header">
-            <span class="section-tag">INTERACTIVE SHELL</span>
-            <span class="section-hint">按 <kbd>/</kbd> 聚焦 · <kbd>Tab</kbd> 补全 · <kbd>↑</kbd><kbd>↓</kbd> 历史</span>
-          </div>
-
-          <div class="cli-output" id="cliOutput" role="log" aria-live="polite"></div>
-
-          <form class="cli-input-row" id="cliForm" autocomplete="off">
-            <label class="prompt-prefix" for="cliInput" data-prompt>wrj@dev:~$</label>
-            <input
-              id="cliInput"
-              class="cli-input"
-              type="text"
-              placeholder="输入 help / whoami / skills / projects / sites / theme / resume ..."
-              spellcheck="false"
-            />
-          </form>
-
-          <div class="cli-chips" id="cliChips">
-            <button type="button" class="chip" data-cmd="help">help</button>
-            <button type="button" class="chip" data-cmd="whoami">whoami</button>
-            <button type="button" class="chip" data-cmd="skills">skills</button>
-            <button type="button" class="chip" data-cmd="projects">projects</button>
-            <button type="button" class="chip" data-cmd="sites">sites</button>
-            <button type="button" class="chip" data-cmd="resume">resume</button>
-            <button type="button" class="chip" data-cmd="theme">theme</button>
-            <button type="button" class="chip" data-cmd="clear">clear</button>
-          </div>
-        </div>
-
-        <!-- 服务与导航矩阵 -->
-        <div class="panel-card">
-          <div class="section-header">
-            <span class="section-tag">~/SERVICES // 个人站点与工具</span>
-            <span class="section-hint" id="servicesCount">4 ACTIVE</span>
+        <!-- 5. 个人在线服务与工具矩阵 -->
+        <div class="panel-card spotlight-card" id="servicesSection">
+          <div class="deck-header">
+            <div>
+              <h2 class="deck-title">个人站点与边缘工具</h2>
+              <p class="deck-sub">部署在 Cloudflare 全球边缘网络的自建服务</p>
+            </div>
+            <span class="deck-pill" id="servicesCount">4 ACTIVE</span>
           </div>
           <div class="services-grid" id="servicesGrid"></div>
         </div>
 
-        <!-- 社交与联系方式 -->
-        <div class="panel-card">
-          <div class="section-header">
-            <span class="section-tag">~/CONTACT // 联系方式</span>
-            <span class="section-hint">CLICK TO OPEN OR COPY</span>
+        <!-- 6. Bento 第三行：D1 访客留言墙 + 联系方式 -->
+        <div class="bento-row bento-guestbook">
+          <div class="panel-card spotlight-card" id="guestbookSection">
+            <div class="deck-header">
+              <div>
+                <h2 class="deck-title">访客留言墙</h2>
+                <p class="deck-sub">实时存储于 Cloudflare D1，欢迎打个招呼</p>
+              </div>
+              <span class="deck-pill" id="guestbookCount">0 条</span>
+            </div>
+
+            <form class="gb-form" id="guestbookForm" autocomplete="off">
+              <div class="gb-form-top">
+                <input
+                  id="gbNickname"
+                  class="editor-input"
+                  type="text"
+                  maxlength="30"
+                  placeholder="你的昵称 *"
+                  required
+                />
+                <div class="gb-tag-group" id="gbTagGroup" role="radiogroup" aria-label="身份标签">
+                  <button type="button" class="gb-tag-pill active" data-gb-tag="路过">路过</button>
+                  <button type="button" class="gb-tag-pill" data-gb-tag="同行">同行</button>
+                  <button type="button" class="gb-tag-pill" data-gb-tag="朋友">朋友</button>
+                  <button type="button" class="gb-tag-pill" data-gb-tag="合作">合作</button>
+                </div>
+              </div>
+              <div class="gb-form-bottom">
+                <input
+                  id="gbMessage"
+                  class="editor-input"
+                  type="text"
+                  maxlength="240"
+                  placeholder="留下一句话、建议或交流线索（最多 240 字）..."
+                  required
+                />
+                <button type="submit" class="btn-primary btn-sm" id="gbSubmitBtn">发送留言</button>
+              </div>
+            </form>
+
+            <div class="gb-list" id="guestbookList" aria-live="polite"></div>
           </div>
-          <div class="socials-grid" id="socialsGrid"></div>
+
+          <div class="panel-card spotlight-card" id="contactSection">
+            <div class="deck-header">
+              <div>
+                <h2 class="deck-title">联系方式</h2>
+                <p class="deck-sub">点击即可跳转或一键复制</p>
+              </div>
+            </div>
+            <div class="socials-grid" id="socialsGrid"></div>
+
+            <div class="shortcuts-box">
+              <div class="shortcuts-title">键盘效率快捷键</div>
+              <div class="shortcuts-list">
+                <span><kbd>Ctrl</kbd>+<kbd>K</kbd> 全局命令面板</span>
+                <span><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> 切换名片·简历·编辑</span>
+                <span><kbd>/</kbd> 聚焦交互终端</span>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -180,7 +346,6 @@
         </div>
 
         <article class="resume-sheet" id="resumeSheet">
-          <!-- 简历页眉 -->
           <header class="resume-header">
             <div>
               <h1 class="resume-name" id="resumeName">王同学</h1>
@@ -189,31 +354,26 @@
             <div class="resume-meta" id="resumeMeta"></div>
           </header>
 
-          <!-- 01 个人简介 -->
           <section class="resume-section">
             <h2 class="resume-section-title"><span class="sec-num">01</span> 个人简介 <span class="sec-en">// SUMMARY</span></h2>
             <p class="resume-summary" id="resumeSummary"></p>
           </section>
 
-          <!-- 02 技术栈 -->
           <section class="resume-section">
             <h2 class="resume-section-title"><span class="sec-num">02</span> 技术栈 <span class="sec-en">// TECH STACK</span></h2>
             <div class="skills-grid" id="resumeSkills"></div>
           </section>
 
-          <!-- 03 工作经历 -->
           <section class="resume-section">
             <h2 class="resume-section-title"><span class="sec-num">03</span> 工作经历 <span class="sec-en">// EXPERIENCE</span></h2>
             <div class="timeline-list" id="resumeExperience"></div>
           </section>
 
-          <!-- 04 代表项目 -->
           <section class="resume-section">
             <h2 class="resume-section-title"><span class="sec-num">04</span> 代表项目 <span class="sec-en">// PROJECTS</span></h2>
             <div class="projects-list" id="resumeProjects"></div>
           </section>
 
-          <!-- 05 教育背景 -->
           <section class="resume-section">
             <h2 class="resume-section-title"><span class="sec-num">05</span> 教育背景 <span class="sec-en">// EDUCATION</span></h2>
             <div class="education-list" id="resumeEducation"></div>
@@ -237,9 +397,26 @@
       <div class="footer-right">
         <span id="footerClock">--:--:--</span>
         <span>·</span>
-        <span>Press <kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> switch view</span>
+        <span><kbd>Ctrl+K</kbd> 面板 · <kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> 视图</span>
       </div>
     </footer>
+  </div>
+
+  <!-- 全局命令面板（Ctrl+K） -->
+  <div class="modal-backdrop no-print" id="cmdPalette" hidden role="dialog" aria-modal="true" aria-label="全局命令面板">
+    <div class="palette-dialog">
+      <div class="palette-input-row">
+        <span class="palette-icon">⌘</span>
+        <input id="paletteInput" class="palette-input" type="text" placeholder="搜索页面、项目、站点、主题或操作..." autocomplete="off" />
+        <kbd>Esc</kbd>
+      </div>
+      <div class="palette-results" id="paletteResults" role="listbox"></div>
+    </div>
+  </div>
+
+  <!-- 项目详情弹窗 -->
+  <div class="modal-backdrop no-print" id="projectModal" hidden role="dialog" aria-modal="true" aria-label="项目详情">
+    <div class="project-dialog" id="projectModalBody"></div>
   </div>
 
   <!-- 轻提示 Toast -->
@@ -247,6 +424,7 @@
 
   <script src="./config.js"></script>
   <script src="./app.js"></script>
+  <script src="./visuals.js"></script>
   <script src="./editor.js"></script>
 </body>
 </html>
