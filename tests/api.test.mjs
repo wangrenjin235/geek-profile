@@ -78,7 +78,7 @@ function callApi(path, { method = "GET", body, headers = {}, env = {} } = {}) {
     headers: reqHeaders,
     body: method === "GET" || method === "HEAD" ? undefined : rawBody,
   });
-  const pathSegments = path.replace(/^\/api\/?/, "").split("/").filter(Boolean);
+  const pathSegments = new URL(url).pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean);
   return onRequest({
     request,
     env,
@@ -804,5 +804,95 @@ describe("Expanded interactive features (now config, stats, guestbook)", () => {
     const afterBody = await afterDel.json();
     expect(afterBody.total).toBe(2);
     expect(afterBody.items.some((x) => x.id === firstId)).toBe(false);
+  });
+});
+
+describe("GET /api/github proxy with D1 caching & rate-limit resilience", () => {
+  test("rejects invalid GitHub handle with 400", async () => {
+    const db = createMockD1();
+    const res = await callApi("/api/github?handle=bad/handle!!", { env: { DB: db } });
+    expect(res.status).toBe(400);
+  });
+
+  test("fetches with optional GITHUB_TOKEN, caches in D1, and serves stale cache on 403 rate limit", async () => {
+    const db = createMockD1();
+    let fetchCalls = 0;
+    let sawAuthHeader = "";
+    let forceRateLimit = false;
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init = {}) => {
+      fetchCalls += 1;
+      const headers = new Headers(init.headers || {});
+      sawAuthHeader = headers.get("Authorization") || "";
+      if (forceRateLimit) {
+        return new Response(
+          JSON.stringify({ message: "API rate limit exceeded" }),
+          { status: 403, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (String(url).includes("/repos")) {
+        return new Response(
+          JSON.stringify([
+            {
+              name: "geek-profile",
+              description: "Personal terminal",
+              html_url: "https://github.com/wangrenjin235/geek-profile",
+              language: "JavaScript",
+              stargazers_count: 5,
+              pushed_at: "2026-12-30T09:00:00Z",
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({ public_repos: 6, followers: 12 }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    try {
+      // 1. Cold fetch hits GitHub (2 calls: user + repos) with GITHUB_TOKEN
+      const r1 = await callApi("/api/github?handle=wangrenjin235", {
+        env: { DB: db, GITHUB_TOKEN: "ghp_test_token_123" },
+      });
+      expect(r1.status).toBe(200);
+      const b1 = await r1.json();
+      expect(b1.ok).toBe(true);
+      expect(b1.cached).toBe(false);
+      expect(b1.user.public_repos).toBe(6);
+      expect(b1.repos[0].name).toBe("geek-profile");
+      expect(fetchCalls).toBe(2);
+      expect(sawAuthHeader).toBe("Bearer ghp_test_token_123");
+
+      // 2. Second request serves from D1 cache (0 new GitHub calls)
+      const r2 = await callApi("/api/github?handle=wangrenjin235", {
+        env: { DB: db, GITHUB_TOKEN: "ghp_test_token_123" },
+      });
+      expect(r2.status).toBe(200);
+      const b2 = await r2.json();
+      expect(b2.ok).toBe(true);
+      expect(b2.cached).toBe(true);
+      expect(fetchCalls).toBe(2);
+
+      // 3. Expire cache in SQLite & simulate GitHub 403 rate limit -> returns stale cache cleanly
+      await db
+        .prepare("UPDATE geek_profile_config SET updated_at = ? WHERE id = ?")
+        .bind("2020-01-01T00:00:00.000Z", "github_cache:wangrenjin235")
+        .run();
+      forceRateLimit = true;
+
+      const r3 = await callApi("/api/github?handle=wangrenjin235", {
+        env: { DB: db },
+      });
+      expect(r3.status).toBe(200);
+      const b3 = await r3.json();
+      expect(b3.ok).toBe(true);
+      expect(b3.stale).toBe(true);
+      expect(b3.repos[0].name).toBe("geek-profile");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

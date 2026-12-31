@@ -328,3 +328,40 @@ export async function deleteGuestbookEntry(db, id) {
   );
   return Number(res?.meta?.changes || 0) > 0;
 }
+
+export async function getGithubCache(db, handle) {
+  const key = `github_cache:${String(handle || "").toLowerCase()}`;
+  const row = await withSchemaRetry(db, () =>
+    db
+      .prepare("SELECT config_json, updated_at FROM geek_profile_config WHERE id = ?")
+      .bind(key)
+      .first()
+  );
+  if (!row || typeof row.config_json !== "string") return null;
+  try {
+    return {
+      data: JSON.parse(row.config_json),
+      updatedAt: row.updated_at || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveGithubCache(db, handle, payload) {
+  const key = `github_cache:${String(handle || "").toLowerCase()}`;
+  const updatedAt = new Date().toISOString();
+  await withSchemaRetry(db, () =>
+    db
+      .prepare(
+        `INSERT INTO geek_profile_config (id, config_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           config_json = excluded.config_json,
+           updated_at = excluded.updated_at`
+      )
+      .bind(key, JSON.stringify(payload), updatedAt)
+      .run()
+  );
+  return { updatedAt };
+}

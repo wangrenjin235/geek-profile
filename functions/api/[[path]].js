@@ -22,6 +22,8 @@ import {
   listGuestbook,
   addGuestbookEntry,
   deleteGuestbookEntry,
+  getGithubCache,
+  saveGithubCache,
 } from "../lib/db.js";
 import {
   validateAndNormalizeConfig,
@@ -29,6 +31,8 @@ import {
 } from "../lib/validate.js";
 
 const MAX_BODY_BYTES = 256 * 1024; // 256 KB
+const GITHUB_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const GITHUB_HANDLE_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const decoder = new TextDecoder();
 
 function jsonResponse(body, status = 200, extraHeaders = {}) {
@@ -411,6 +415,113 @@ export async function onRequest(context) {
         return jsonResponse({ error: "该留言不存在或已被删除" }, 404);
       }
       return jsonResponse({ ok: true, id: Number(gbDeleteMatch[1]) });
+    }
+
+    // 14. GET /api/github (D1-cached GitHub proxy with optional GITHUB_TOKEN)
+    if (subpath === "github" && method === "GET") {
+      const urlObj = new URL(request.url);
+      let handle = (urlObj.searchParams.get("handle") || "").trim();
+      if (!handle && hasDbBinding(env)) {
+        const stored = await getStoredProfile(env.DB);
+        handle = String(stored?.data?.profile?.handle || "").trim();
+      }
+      if (!handle || !GITHUB_HANDLE_RE.test(handle)) {
+        return jsonResponse({ ok: false, error: "无效的 GitHub 用户名" }, 400);
+      }
+
+      const dbAvailable = hasDbBinding(env);
+      const cached = dbAvailable ? await getGithubCache(env.DB, handle) : null;
+      const cacheAgeMs = cached?.updatedAt ? Date.now() - new Date(cached.updatedAt).getTime() : Infinity;
+
+      if (cached && Number.isFinite(cacheAgeMs) && cacheAgeMs >= 0 && cacheAgeMs < GITHUB_CACHE_TTL_MS) {
+        return jsonResponse({
+          ok: true,
+          cached: true,
+          stale: false,
+          user: cached.data.user,
+          repos: cached.data.repos,
+          updatedAt: cached.updatedAt,
+        });
+      }
+
+      const ghHeaders = {
+        Accept: "application/vnd.github+json",
+        "User-Agent": "geek-profile-pages",
+      };
+      if (typeof env?.GITHUB_TOKEN === "string" && env.GITHUB_TOKEN.trim()) {
+        ghHeaders.Authorization = `Bearer ${env.GITHUB_TOKEN.trim()}`;
+      }
+
+      try {
+        const [uRes, rRes] = await Promise.all([
+          fetch(`https://api.github.com/users/${encodeURIComponent(handle)}`, { headers: ghHeaders }),
+          fetch(`https://api.github.com/users/${encodeURIComponent(handle)}/repos?sort=pushed&per_page=6`, {
+            headers: ghHeaders,
+          }),
+        ]);
+
+        if (!uRes.ok || !rRes.ok) {
+          const rateLimited = uRes.status === 403 || uRes.status === 429 || rRes.status === 403 || rRes.status === 429;
+          if (cached) {
+            return jsonResponse({
+              ok: true,
+              cached: true,
+              stale: true,
+              user: cached.data.user,
+              repos: cached.data.repos,
+              updatedAt: cached.updatedAt,
+            });
+          }
+          return jsonResponse({
+            ok: false,
+            rateLimited,
+            error: rateLimited ? "GitHub API 限流，请在 Pages 环境变量配置 GITHUB_TOKEN" : "GitHub API 暂不可用",
+          });
+        }
+
+        const [userRaw, reposRaw] = await Promise.all([uRes.json(), rRes.json()]);
+        const payload = {
+          user: {
+            public_repos: Number(userRaw?.public_repos ?? 0),
+            followers: Number(userRaw?.followers ?? 0),
+          },
+          repos: (Array.isArray(reposRaw) ? reposRaw : []).map((r) => ({
+            name: String(r?.name || ""),
+            description: String(r?.description || ""),
+            html_url: String(r?.html_url || ""),
+            language: String(r?.language || ""),
+            stargazers_count: Number(r?.stargazers_count ?? 0),
+            pushed_at: String(r?.pushed_at || ""),
+          })),
+        };
+
+        let updatedAt = new Date().toISOString();
+        if (dbAvailable) {
+          const saved = await saveGithubCache(env.DB, handle, payload);
+          updatedAt = saved.updatedAt;
+        }
+
+        return jsonResponse({
+          ok: true,
+          cached: false,
+          stale: false,
+          user: payload.user,
+          repos: payload.repos,
+          updatedAt,
+        });
+      } catch {
+        if (cached) {
+          return jsonResponse({
+            ok: true,
+            cached: true,
+            stale: true,
+            user: cached.data.user,
+            repos: cached.data.repos,
+            updatedAt: cached.updatedAt,
+          });
+        }
+        return jsonResponse({ ok: false, rateLimited: false, error: "拉取 GitHub 数据失败" });
+      }
     }
 
     return jsonResponse({ error: `未找到接口: /api/${subpath}` }, 404);

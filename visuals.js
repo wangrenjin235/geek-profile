@@ -434,23 +434,20 @@
     }
 
     try {
-      const [uRes, rRes] = await Promise.all([
-        fetch(`https://api.github.com/users/${encodeURIComponent(handle)}`),
-        fetch(`https://api.github.com/users/${encodeURIComponent(handle)}/repos?sort=pushed&per_page=6`),
-      ]);
-      if (!uRes.ok || !rRes.ok) throw new Error("GitHub API limit");
-      const user = await uRes.json();
-      const repos = await rRes.json();
+      if (location.protocol === "file:") {
+        throw new Error("Local file mode");
+      }
+      const res = await fetch(`/api/github?handle=${encodeURIComponent(handle)}`, {
+        method: "GET",
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+      if (!res.ok) throw new Error("GitHub proxy error");
+      const data = await res.json();
+      if (!data || !data.ok) throw new Error(data?.error || "GitHub API unavailable");
       const payload = {
-        user: { public_repos: user.public_repos, followers: user.followers },
-        repos: (Array.isArray(repos) ? repos : []).map((r) => ({
-          name: r.name,
-          description: r.description,
-          html_url: r.html_url,
-          language: r.language,
-          stargazers_count: r.stargazers_count,
-          pushed_at: r.pushed_at,
-        })),
+        user: data.user || { public_repos: 0, followers: 0 },
+        repos: Array.isArray(data.repos) ? data.repos : [],
         fallback: false,
       };
       try {
